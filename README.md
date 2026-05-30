@@ -14,14 +14,14 @@ drive.mount('/content/drive')
 기존 다운받은 파일 있다면 삭제하고 다시 다운받기
 `!rm -rf carla CARLA_*.tar.gz`
 
-`!wget https://carla-releases.s3.us-east-005.backblazeb2.com/Linux/CARLA_0.9.15.tar.gz`
+`!wget https://carla-releases.s3.us-east-005.backblazeb2.com/Linux/CARLA_0.9.16.tar.gz`
 
 ### 압축 풀 폴더 생성 및 압축 해제
 ```python
 !mkdir carla
 !tar -xf CARLA_0.9.15.tar.gz -C carla
 
-!pip install carla==0.9.13
+!pip install carla==0.9.16
 ```
 
 ### 백그라운드에서 CARLA 서버 실행 (화면 렌더링 끄기, 소리 끄기)
