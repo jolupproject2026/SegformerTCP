@@ -1,8 +1,7 @@
-# 에러 검증 필요
 ''' carla 합성 데이터 활용 '''
 import carla
 import numpy as np
-import cv2
+import cv2 # computer vision!
 import math
 
 def generate_synthetic_data():
@@ -56,7 +55,6 @@ def check_occlusion(ego_loc, truck_loc, ped_loc):
     return distance_to_ped > distance_to_truck # 예시 조건
 
 ''' 예측 모델 학습 '''
-
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -82,32 +80,59 @@ class CarlaOcclusionDataset(Dataset):
         return image, label
 
 # 2. 확률 예측 모델 정의
-class HiddenObstaclePredictor(nn.Module):
-    def __init__(self):
-        super(HiddenObstaclePredictor, self).__init__()
-        # 사전 학습된 SegFormer-B0 로드 (Feature Extractor 역할)
-        self.segformer = SegformerModel.from_pretrained("nvidia/segformer-b0-finetuned-cityscapes-512-1024")
+class DynamicHiddenObstaclePredictor(nn.Module):
+    def __init__(self, model_type="b0"):
+        super(DynamicHiddenObstaclePredictor, self).__init__()
 
-        # Segmentation 결과 맵을 바탕으로 단일 확률값을 뽑아내는 Head
+        # 모델 타입에 따라 HuggingFace 가중치 다르게 로드
+        if model_type == "b0":
+            model_name = "nvidia/segformer-b0-finetuned-cityscapes-512-1024"
+        elif model_type == "base":
+            # 비교를 위한 기본(Base) 혹은 더 큰 모델 예시
+            model_name = "nvidia/segformer-b3-finetuned-cityscapes-1024-1024"
+        elif model_type == "skip":
+            # Skip connection 등 자율주행 특화 커스텀 가중치 (경로 수정 필요)
+            # 여기서는 테스트를 위해 b0를 불러오되 구조가 다르다고 가정합니다.
+            model_name = "nvidia/segformer-b0-finetuned-cityscapes-512-1024"
+
+        self.segformer = SegformerModel.from_pretrained(model_name)
+
         self.risk_head = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
-            nn.Linear(256, 64),
+            nn.Linear(256 if model_type != "base" else 768, 64), # 모델별 hidden dimension 맞춤
             nn.ReLU(),
             nn.Linear(64, 1)
-            # BCEWithLogitsLoss를 사용할 것이므로 Sigmoid는 여기서 생략
         )
 
     def forward(self, x):
         outputs = self.segformer(x)
-        # Segformer의 마지막 hidden state 활용
         features = outputs.last_hidden_state
         logits = self.risk_head(features)
         return features, logits
 
+# ---------------------------------------------------------
+# 2. TCP 컨트롤러 더미(Dummy) 함수 (실제 TCP 로직으로 대체 필요)
+# ---------------------------------------------------------
+def tcp_controller(features, risk_probability):
+    """
+    원래 TCP 모델이 들어가야 할 자리입니다.
+    위험 확률(risk_probability)이 높으면 브레이크를 밟는 간단한 로직으로 임시 구현합니다.
+    """
+    risk_val = risk_probability.item()
+
+    if risk_val > 0.7: # 가려진 보행자가 있을 확률이 70% 이상이면 급브레이크
+        steer, throttle, brake = 0.0, 0.0, 1.0
+    elif risk_val > 0.4: # 주의 구간
+        steer, throttle, brake = 0.0, 0.2, 0.5
+    else: # 안전 구간
+        steer, throttle, brake = 0.0, 0.6, 0.0
+
+    return steer, throttle, brake
+
 # 3. 학습 루프
 def train_model():
-    model = HiddenObstaclePredictor().cuda()
+    model = DynamicHiddenObstaclePredictor().cuda()
     criterion = nn.BCEWithLogitsLoss() # 이진 분류(0 or 1)에 최적화된 손실 함수
     optimizer = optim.Adam(model.parameters(), lr=1e-4)
 
@@ -153,3 +178,73 @@ def run_autonomous_driving(camera_image):
     ego_vehicle.apply_control(control)
 
     return risk_probability.item()
+
+# ---------------------------------------------------------
+# 3. 메인 실행 및 모델 비교 루프 (SegFormer -> TCP -> CARLA)
+# ---------------------------------------------------------
+def evaluate_models_in_carla():
+    print("🚗 CARLA 클라이언트 연결 시도 중...")
+    try:
+        client = carla.Client('localhost', 2000)
+        client.set_timeout(10.0)
+        world = client.get_world()
+        print("✅ CARLA 연결 성공!")
+    except Exception as e:
+        print(f"❌ CARLA 연결 실패. 서버가 켜져 있는지 확인하세요: {e}")
+        return
+
+    # 비교할 3가지 모델 리스트
+    models_to_test = ["b0", "base", "skip"]
+    results = {}
+
+    for m_type in models_to_test:
+        print(f"\n==================================================")
+        print(f"🤖 모델 세팅 및 평가 시작: [SegFormer-{m_type.upper()}]")
+        print(f"==================================================")
+
+        # 1. 해당 타입의 인지 모델 로드
+        predictor = DynamicHiddenObstaclePredictor(model_type=m_type).cuda()
+        predictor.eval() # 평가 모드
+
+        # 2. CARLA 내 테스트를 위한 더미 센서 데이터 생성 (실제 카메라 연동 필요)
+        # (기존 코드의 run_autonomous_driving은 콜백 내부에서 돌아가야 하므로 구조를 루프형으로 풉니다)
+
+        total_risk_scores = []
+
+        # 예시: 100 프레임 동안 주행 테스트
+        for frame in range(100):
+            world.tick() # CARLA 시뮬레이션 1스텝 진행
+
+            # --- [데이터 수집] 실제로는 카메라 센서 콜백에서 이미지를 가져와야 함 ---
+            # 테스트를 위해 임의의 더미 텐서(이미지) 생성 (Batch=1, Channel=3, H=512, W=1024)
+            dummy_camera_image = torch.randn(1, 3, 512, 1024)
+
+            with torch.noاکی_grad():
+                # --- [1. 인지] SegFormer ---
+                features, logits = predictor(dummy_camera_image.cuda())
+                risk_probability = torch.sigmoid(logits)
+
+                # --- [2. 제어] TCP 모델 ---
+                steer, throttle, brake = tcp_controller(features, risk_probability)
+
+                # --- [3. 행동] CARLA 차량 제어 (ego_vehicle 객체가 있다고 가정) ---
+                # control = carla.VehicleControl(steer=steer, throttle=throttle, brake=brake)
+                # ego_vehicle.apply_control(control)
+
+            total_risk_scores.append(risk_probability.item())
+
+            if frame % 20 == 0:
+                print(f"Frame {frame:03d} | Risk Prob: {risk_probability.item():.4f} | TCP Command -> S: {steer:.2f}, T: {throttle:.2f}, B: {brake:.2f}")
+
+        # 모델별 평균 위험도 판단 결과 저장
+        avg_risk = sum(total_risk_scores) / len(total_risk_scores)
+        results[m_type] = avg_risk
+        print(f"🏁 [SegFormer-{m_type.upper()}] 평가 완료. 평균 위험도 예측치: {avg_risk:.4f}")
+
+    print("\n === 최종 모델 비교 결과 ===")
+    for m, score in results.items():
+        print(f"- SegFormer {m.upper()} : {score:.4f}")
+
+# 실행
+if __name__ == "__main__":
+    evaluate_models_in_carla()
