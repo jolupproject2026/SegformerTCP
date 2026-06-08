@@ -1,0 +1,18 @@
+model:
+  name: tcp_blindspot_4ch
+  input_channels: 4
+  checkpoint_path: checkpoints/tcp_baseline.pth
+  first_conv_key: TODO.original_tcp_first_conv_weight_key
+  first_conv_attr_path: TODO.original_tcp_first_conv_attr_path
+
+blindspot:
+  mode: dummy
+  predictor_checkpoint_path: checkpoints/blindspot_segformer.pth
+
+experiment:
+  output_dir: experiments/blindspot_4ch
+  max_frames: 1000
+  log_every_n_frames: 1
+
+carla:
+  config_path: configs/carla.yaml

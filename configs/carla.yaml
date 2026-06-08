@@ -1,0 +1,28 @@
+server:
+  host: localhost
+  port: 2000
+  timeout_seconds: 10.0
+
+world:
+  map: null
+  fixed_delta_seconds: 0.05
+  synchronous_mode: true
+
+sensors:
+  width: 1024
+  height: 512
+  fov: 90
+  front_rgb:
+    x: 1.5
+    y: 0.0
+    z: 2.4
+    pitch: 0.0
+    yaw: 0.0
+    roll: 0.0
+  rear_rgb:
+    x: -1.5
+    y: 0.0
+    z: 2.4
+    pitch: 0.0
+    yaw: 180.0
+    roll: 0.0

@@ -1,0 +1,31 @@
+environments:
+  windows_laptop:
+    role: code_writing_readme_github
+    project_dir: D:/2_Konkuk/Project/Python/jol_up
+
+  ubuntu_mini_pc:
+    role: shared_code_data_log_storage
+    project_dir: /home/TODO_USER/SegformerTCP
+    external_drive_mount: /mnt/TODO_EXTERNAL_DRIVE
+
+  external_drive:
+    role: large_file_storage
+    data_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/data
+    experiments_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/experiments
+    checkpoints_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/checkpoints
+    outputs_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/outputs
+
+  gpu_server:
+    role: carla_tcp_experiment_runtime
+    project_dir: /home/TODO_USER/SegformerTCP
+    temporary_data_dir: /tmp/SegformerTCP/data
+    temporary_output_dir: /tmp/SegformerTCP/outputs
+
+policy:
+  keep_large_files_out_of_git: true
+  sync_back_after_experiment:
+    - control_log.csv
+    - collision_log.csv
+    - summary.json
+    - selected_sample_images
+    - required_checkpoints
