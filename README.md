@@ -130,7 +130,25 @@ GPU 서버에서 실험이 끝나면 다음 결과물만 미니PC 또는 외장�
 - `summary.json`
 - 일부 샘플 이미지
 - 필요한 checkpoint
+  
+## 🛠️ Installation & Prerequisites
 
+본 레포지토리는 **CARLA 0.9.16** 버전을 사용합니다. CARLA Python API의 특성상 환경 제약이 엄격하므로 아래 내용을 반드시 확인해 주세요.
+
+### 1. 필수 요구 사양
+* **OS**: Ubuntu 20.04 이상 또는 Windows 10/11 (macOS 미지원)
+* **Python**: `3.10`, `3.11`, `3.12` 중 하나 필수 (Python 3.9 이하 버전에서는 `carla==0.9.16` 설치 불가)
+
+### 2. 설치 방법
+가상환경을 생성한 후 의존성을 설치합니다.
+
+```bash
+# Python 3.10 권장 가상환경 생성
+conda create -n carla-env python=3.10 -y
+conda activate carla-env
+
+# 의존성 설치
+pip install -r requirements.txt
 ## 실행 순서
 
 1. GitHub 저장소 구조 정리
