@@ -219,7 +219,7 @@ def evaluate_models_in_carla():
             # 테스트를 위해 임의의 더미 텐서(이미지) 생성 (Batch=1, Channel=3, H=512, W=1024)
             dummy_camera_image = torch.randn(1, 3, 512, 1024)
 
-            with torch.noاکی_grad():
+            with torch.no_grad():
                 # --- [1. 인지] SegFormer ---
                 features, logits = predictor(dummy_camera_image.cuda())
                 risk_probability = torch.sigmoid(logits)
