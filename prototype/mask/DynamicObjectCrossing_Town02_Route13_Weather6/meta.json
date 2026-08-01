@@ -1,0 +1,19 @@
+{
+ "scale": 1.0,
+ "tol_o": 0.35,
+ "surf_hi": 1.2,
+ "budget": 6000,
+ "min_rays": 20,
+ "offsets": {
+  "_default": 0.30123835636528495,
+  "vehicle.audi.tt": 0.27241728520836794,
+  "vehicle.diamondback.century": 0.4632314022684323,
+  "vehicle.dodge.charger_2020": 0.2738145735799158,
+  "vehicle.ford.mustang": 0.27675295275867384,
+  "vehicle.lincoln.mkz_2017": 0.46367572888232256,
+  "vehicle.lincoln.mkz_2020": 0.11091588800663033,
+  "vehicle.mercedes.coupe_2020": 0.2721130585815299,
+  "vehicle.mini.cooper_s_2021": 0.25678266515380876,
+  "vehicle.nissan.patrol_2021": 0.31096893768775313
+ }
+}
