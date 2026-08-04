@@ -1,3 +1,4 @@
+# ray-OBB를 이용한 depth map 
 import gzip, json, glob, os
 import numpy as np
 from PIL import Image, ImageDraw
