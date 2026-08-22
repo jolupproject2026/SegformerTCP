@@ -55,12 +55,14 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Profile dummy SegFormer, TCP, and total pipeline stages."
     )
+    # Repeated runs append timing and memory rows to this CSV.
     parser.add_argument(
         "--out-csv",
         default=Path("outputs/dummy_profile.csv"),
         type=Path,
         help="CSV path where profile rows will be appended.",
     )
+    # Use CPU for portability or CUDA to exercise GPU synchronization/memory logging.
     parser.add_argument(
         "--device",
         default="cuda" if torch.cuda.is_available() else "cpu",

@@ -1,4 +1,4 @@
-"""Dataset utilities for processed occlusion-aware driving samples."""
+"""Dataset utilities for occlusion-mask training samples."""
 
 from .occlusion_dataset import OcclusionDataset
 

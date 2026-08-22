@@ -5,15 +5,21 @@ environments:
 
   ubuntu_mini_pc:
     role: shared_code_data_log_storage
-    project_dir: /home/TODO_USER/SegformerTCP
-    external_drive_mount: /mnt/TODO_EXTERNAL_DRIVE
+    ssh_host: hyun-server
+    ssh_user: pcconn
+    project_dir: /home/pcconn/projects/SegformerTCP
+    external_drive_mount: /home/pcconn/jolup
 
   external_drive:
     role: large_file_storage
-    data_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/data
-    experiments_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/experiments
-    checkpoints_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/checkpoints
-    outputs_dir: /mnt/TODO_EXTERNAL_DRIVE/SegformerTCP/outputs
+    storage_root: /home/pcconn/jolup/segformerTCP
+    data_dir: /home/pcconn/jolup/segformerTCP/data
+    raw_data_dir: /home/pcconn/jolup/segformerTCP/data/raw
+    occlusion_mask_dataset_dir: /home/pcconn/jolup/segformerTCP/data/occlusion_mask_dataset
+    experiments_dir: /home/pcconn/jolup/segformerTCP/experiments
+    checkpoints_dir: /home/pcconn/jolup/segformerTCP/checkpoints
+    outputs_dir: /home/pcconn/jolup/segformerTCP/outputs
+    logs_dir: /home/pcconn/jolup/segformerTCP/logs
 
   gpu_server:
     role: carla_tcp_experiment_runtime

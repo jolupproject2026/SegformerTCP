@@ -1,4 +1,4 @@
-"""PyTorch Dataset for processed occlusion-mask npz samples."""
+"""PyTorch Dataset for occlusion-mask npz training samples."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from torch.utils.data import Dataset
 
 
 class OcclusionDataset(Dataset):
-    """Load processed Bench2Drive occlusion samples for SegFormer training.
+    """Load Bench2Drive occlusion-mask samples for SegFormer training.
 
     Expected directory layout:
 
-    processed/
+    occlusion_mask_dataset/
       train/
         *.npz
       val/
@@ -30,7 +30,9 @@ class OcclusionDataset(Dataset):
     """
 
     def __init__(
-        self, data_root: Union[str, Path] = "processed", split: str = "train"
+        self,
+        data_root: Union[str, Path] = "occlusion_mask_dataset",
+        split: str = "train",
     ) -> None:
         self.data_root = Path(data_root)
         self.split = split
@@ -39,7 +41,7 @@ class OcclusionDataset(Dataset):
         if not self.split_dir.exists():
             raise FileNotFoundError(
                 f"Split directory does not exist: {self.split_dir}. "
-                "Expected processed/<split>/*.npz."
+                "Expected occlusion_mask_dataset/<split>/*.npz."
             )
         if not self.split_dir.is_dir():
             raise NotADirectoryError(f"Split path is not a directory: {self.split_dir}")
@@ -149,9 +151,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Smoke-test OcclusionDataset by printing the first sample shapes."
     )
+    # This CLI only loads the first sample from <data-root>/<split> for a quick check.
     parser.add_argument(
         "--data-root",
-        default="processed",
+        default="occlusion_mask_dataset",
         type=Path,
         help="Root directory containing split folders.",
     )

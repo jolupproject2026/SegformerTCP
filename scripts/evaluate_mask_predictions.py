@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Evaluate predicted occlusion masks against processed GT npz masks."""
+"""Evaluate predicted occlusion masks against occlusion-mask dataset GT."""
 
 from __future__ import annotations
 
@@ -44,9 +44,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Evaluate SegFormer predicted occlusion masks against GT masks."
     )
+    # Ground truth and predictions are matched by frame_id.
     parser.add_argument(
         "--gt-root",
-        default=Path("processed/val"),
+        default=Path("occlusion_mask_dataset/val"),
         type=Path,
         help="Directory containing GT .npz files with gt_mask keys.",
     )
@@ -56,12 +57,14 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="Directory containing predicted masks such as <frame_id>.npy.",
     )
+    # Continuous risk scores become foreground/background labels at this cutoff.
     parser.add_argument(
         "--threshold",
         default=0.5,
         type=float,
         help="Threshold used to binarize predicted and GT masks.",
     )
+    # One row per frame is saved so aggregate metrics can be traced to samples.
     parser.add_argument(
         "--out-csv",
         default=Path("outputs/mask_metrics.csv"),

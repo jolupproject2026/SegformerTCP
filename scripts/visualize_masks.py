@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Create RGB/mask/overlay panels from processed occlusion npz samples."""
+"""Create RGB/mask/overlay panels from occlusion-mask dataset npz samples."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Visualize GT occlusion masks by overlaying them on RGB images."
     )
+    # Dataset selection: samples are read from <data-root>/<split>/*.npz.
     parser.add_argument(
         "--data-root",
-        default="processed",
+        default="occlusion_mask_dataset",
         type=Path,
         help="Root directory that contains split folders such as train/ and val/.",
     )
@@ -27,6 +28,7 @@ def parse_args() -> argparse.Namespace:
         default="train",
         help="Dataset split to visualize, for example train or val.",
     )
+    # Limit the number of panels because visual inspection is normally sampled.
     parser.add_argument(
         "--max-files",
         default=50,
@@ -39,6 +41,7 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="Directory where visualization panels will be saved.",
     )
+    # Risk values at or above this value are emphasized as active mask pixels.
     parser.add_argument(
         "--threshold",
         default=0.5,

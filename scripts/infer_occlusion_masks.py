@@ -60,17 +60,19 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate predicted occlusion masks from a trained checkpoint."
     )
+    # Input samples are read from <data-root>/<split>/*.npz.
     parser.add_argument(
         "--data-root",
-        default=Path("processed"),
+        default=Path("occlusion_mask_dataset"),
         type=Path,
-        help="Root directory containing processed split folders.",
+        help="Root directory containing occlusion-mask dataset split folders.",
     )
     parser.add_argument(
         "--split",
         default="val",
         help="Dataset split to run inference on, for example val or test.",
     )
+    # The checkpoint contains model weights and the model backend name.
     parser.add_argument(
         "--checkpoint",
         default=Path("outputs/segformer_runs/run_001/best_model.pt"),
@@ -83,11 +85,13 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="Directory where predicted .npy masks will be saved.",
     )
+    # auto selects CUDA when available and otherwise falls back to CPU.
     parser.add_argument(
         "--device",
         default="auto",
         help="Use auto, cpu, cuda, or a torch device string such as cuda:0.",
     )
+    # Overlays are optional QA images; prediction .npy files are always saved.
     parser.add_argument(
         "--save-overlay",
         action="store_true",

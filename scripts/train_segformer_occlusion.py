@@ -75,25 +75,45 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Train a SegFormer-style model with GT occlusion masks."
     )
+    # Dataset layout: <data-root>/train/*.npz and optionally val/*.npz.
     parser.add_argument(
         "--data-root",
-        default=Path("processed"),
+        default=Path("occlusion_mask_dataset"),
         type=Path,
-        help="Root directory containing train/ and optional val/ processed npz files.",
+        help="Root directory containing train/ and optional val/ occlusion-mask npz files.",
     )
-    parser.add_argument("--epochs", default=5, type=int)
-    parser.add_argument("--batch-size", default=4, type=int)
-    parser.add_argument("--lr", default=1e-4, type=float)
+    # Optimization settings. The defaults are smoke-test starting points, not tuned values.
+    parser.add_argument(
+        "--epochs",
+        default=5,
+        type=int,
+        help="Number of complete passes over the training split.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        default=4,
+        type=int,
+        help="Number of samples used for one optimizer step; larger values need more memory.",
+    )
+    parser.add_argument(
+        "--lr",
+        default=1e-4,
+        type=float,
+        help="AdamW learning rate controlling the optimizer update size.",
+    )
+    # Runtime selection: auto prefers CUDA when PyTorch can use it.
     parser.add_argument(
         "--device",
         default="auto",
         help="Use auto, cpu, cuda, or a torch device string such as cuda:0.",
     )
+    # Model backend is explicit so the loop works before real SegFormer is installed.
     parser.add_argument(
         "--model",
         default="dummy",
         help="Model backend. Use dummy for a small portable CNN.",
     )
+    # Each run keeps its config, epoch CSV, and best/last checkpoints together.
     parser.add_argument(
         "--out-dir",
         default=Path("outputs/segformer_runs/run_001"),

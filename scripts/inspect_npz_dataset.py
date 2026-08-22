@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Inspect processed Bench2Drive occlusion-mask npz samples.
+"""Inspect Bench2Drive occlusion-mask dataset npz samples.
 
-This script validates processed/<split>/*.npz files before SegFormer training.
+This script validates occlusion_mask_dataset/<split>/*.npz before training.
 It only depends on numpy and the Python standard library.
 """
 
@@ -34,11 +34,12 @@ CSV_COLUMNS = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Inspect processed .npz samples for SegFormer occlusion-mask training."
+        description="Inspect occlusion-mask dataset .npz samples before training."
     )
+    # Dataset selection: samples are read from <data-root>/<split>/*.npz.
     parser.add_argument(
         "--data-root",
-        default="processed",
+        default="occlusion_mask_dataset",
         type=Path,
         help="Root directory that contains split folders such as train/ and val/.",
     )
@@ -47,12 +48,14 @@ def parse_args() -> argparse.Namespace:
         default="train",
         help="Dataset split to inspect, for example train or val.",
     )
+    # A limit keeps a quick inspection fast; non-positive values inspect the full split.
     parser.add_argument(
         "--max-files",
         default=100,
         type=int,
         help="Maximum number of .npz files to inspect. Use <= 0 to inspect all files.",
     )
+    # The CSV keeps per-file failures and statistics for later review.
     parser.add_argument(
         "--csv-path",
         default=Path("outputs/dataset_inspection.csv"),

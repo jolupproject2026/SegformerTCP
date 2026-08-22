@@ -1,8 +1,8 @@
-# 데이터 포맷 명세
+# Occlusion Mask Dataset 포맷 명세
 
-이 문서는 Bench2Drive 기반 occlusion-aware autonomous driving 파이프라인에서 사용하는 원본 데이터, processed 학습 샘플, 모델 입출력, 저장 파일의 역할을 정의한다. 환경 간 연결은 Python import가 아니라 `.png`, `.npz`, `.pt`, `.csv` 같은 파일 단위 산출물로만 수행한다.
+이 문서는 Bench2Drive 기반 occlusion-aware autonomous driving 파이프라인에서 사용하는 원본 데이터, `occlusion_mask_dataset` 학습 샘플, 모델 입출력, 저장 파일의 역할을 정의한다. 환경 간 연결은 Python import가 아니라 `.png`, `.npz`, `.pt`, `.csv` 같은 파일 단위 산출물로만 수행한다.
 
-## 1. 원본 Bench2Drive 데이터와 processed 데이터
+## 1. 원본 Bench2Drive 데이터와 `occlusion_mask_dataset`
 
 ### 원본 Bench2Drive 데이터
 
@@ -18,19 +18,32 @@
 
 원본 데이터는 occlusion 판단을 위한 재료이며, SegFormer 학습 코드가 직접 의존해야 하는 최종 포맷은 아니다.
 
-### processed 데이터
+### `occlusion_mask_dataset`
 
-processed 데이터는 SegFormer 학습 및 평가에 바로 사용할 수 있도록 원본 데이터를 정리한 샘플 단위 파일이다. 각 샘플은 하나의 `.npz` 파일로 저장하며, RGB 이미지와 GT occlusion mask가 픽셀 단위로 정렬되어 있어야 한다.
+`occlusion_mask_dataset`은 SegFormer 학습 및 평가에 바로 사용할 수 있도록 원본 데이터를 정리한 데이터셋이다. 한 프레임이 하나의 `.npz` 학습 샘플에 대응하며, RGB 이미지와 GT occlusion mask가 픽셀 단위로 정렬되어 있어야 한다.
 
-processed 데이터의 목적은 다음과 같다.
+`occlusion_mask_dataset`의 목적은 다음과 같다.
 
 - 원본 Bench2Drive 디렉터리 구조와 학습 코드의 결합도를 낮춘다.
 - CARLA 의존성이 없는 환경에서도 SegFormer 학습, 추론, metric 계산을 수행할 수 있게 한다.
 - RGB와 GT mask의 shape, dtype, range를 명확하게 검증할 수 있게 한다.
 
-## 2. processed `.npz` 파일 필수 key
+기본 디렉터리 구조는 다음과 같다.
 
-각 processed `.npz` 파일은 최소한 아래 key를 포함해야 한다.
+```text
+occlusion_mask_dataset/
+  train/
+    *.npz
+  val/
+    *.npz
+  test/
+    *.npz
+  manifests/
+```
+
+## 2. Occlusion mask 학습 샘플 `.npz` 필수 key
+
+각 `.npz` 학습 샘플은 최소한 아래 key를 포함해야 한다.
 
 | key | 필수 여부 | shape / type | 설명 |
 | --- | --- | --- | --- |
@@ -94,13 +107,17 @@ feature-map version은 1차 목표가 아니다. 먼저 risk-map version으로 b
 | 확장자 | 역할 |
 | --- | --- |
 | `.png` | RGB 이미지, depth visualization, GT/predicted mask visualization, overlay 이미지 저장에 사용한다. 사람이 직접 확인하는 디버깅 및 보고용 산출물이다. |
-| `.npz` | processed 학습 샘플 저장에 사용한다. `rgb`, `gt_mask`, `frame_id` 등을 하나의 샘플 파일로 묶는다. SegFormer dataset loader의 기본 입력 포맷이다. |
+| `.npz` | occlusion mask 학습 샘플 저장에 사용한다. 한 프레임의 `rgb`, `gt_mask`, `frame_id` 등을 하나의 파일로 묶는다. SegFormer dataset loader의 기본 입력 포맷이다. |
 | `.pt` | PyTorch 모델 checkpoint 저장에 사용한다. SegFormer 학습 결과, dummy model checkpoint, TCP adapter 실험 checkpoint 등을 저장할 수 있다. |
 | `.csv` | metric, latency, memory, closed-loop 결과 로그 저장에 사용한다. Precision, Recall, F1, IoU, mIoU, inference time, GPU memory 등을 기록한다. |
 
 ## 6. RGB와 mask 정렬 주의사항
 
-RGB와 mask는 반드시 같은 resize/preprocess를 거쳐야 한다. 두 데이터가 픽셀 단위로 정렬되지 않으면 SegFormer는 잘못된 target으로 학습되고, TCP에 전달되는 risk map도 실제 위험 위치와 어긋난다.
+RGB와 mask는 반드시 같은 **공간 변환(spatial transform)** 을 거쳐야 한다. 여기에는 resize, crop, padding, flip이 포함된다. 반면 color jitter나 normalization처럼 픽셀의 색과 밝기만 바꾸는 변환은 RGB에만 적용하고 mask에는 적용하지 않는다. 모든 전처리를 두 배열에 똑같이 적용한다는 뜻이 아니라, 좌표를 바꾸는 전처리만 동일하게 적용한다는 뜻이다.
+
+resize는 서로 다른 원본 크기를 동일한 학습 크기로 맞추고 batch tensor로 묶기 위해 사용한다. crop, flip, color jitter는 다양한 화면 조건을 학습시키기 위한 선택적 data augmentation이며, 초기 baseline에서는 사용하지 않아도 된다. 작은 occlusion 영역이 사라질 수 있으므로 crop과 resize 정책은 overlay로 검증한 뒤 도입해야 한다.
+
+두 데이터가 픽셀 단위로 정렬되지 않으면 SegFormer는 잘못된 target으로 학습되고, TCP에 전달되는 risk map도 실제 위험 위치와 어긋난다.
 
 특히 다음 조건을 지켜야 한다.
 
