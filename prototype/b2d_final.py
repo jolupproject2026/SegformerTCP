@@ -1,3 +1,4 @@
+# 3d bbox보다 ray-OBB가 더 적합하다 판단함에 따라 depth.py는 사용하지 않음
 import gzip, json, glob, os
 import numpy as np
 from PIL import Image, ImageDraw
