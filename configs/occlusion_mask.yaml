@@ -7,7 +7,7 @@ io:
   rgb_dir: camera/rgb_front
   depth_dir: camera/depth_front
   sensor_key: CAM_FRONT              # anno['sensors'][sensor_key] 에 intrinsic / world2cam
-  offsets_json: prototype/offsetsFromAllClips.json   # 차종별 표면 오프셋 (audit 산출물)
+  offsets_json: offsets.json   # 차종별 표면 오프셋 (audit 산출물)
   classes: [vehicle, walker]         # GT 대상 actor class (ego 는 자동 제외)
 
 geometry:

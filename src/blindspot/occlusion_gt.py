@@ -10,6 +10,8 @@
      최소 횡거리 lat_a : 그 조우 구간 전체에서 |lat| 이 '최소' 인 순간의 값
   3) 위험도  w_a     = w_occ * w_time * w_lat * w_class   in [0,1]
   4) 마스크          = max_a ( w_a * stamp_a )   , stamp_a 는 '현재 프레임' a 의 픽셀 footprint
+  5) 정지 상태 (static) : Horizon 구간에서 움직이는지 판단.
+                        현재 프레임의 순간 속도가 0인지를 보지 않고, 앞으로 움직이는지/traffic이나 주차된 차인지를 판단
 
 즉 "지금은 가려져 보이지 않지만 H 초 안에 내 주행 경로로 튀어나올 물체가 지금 화면의 어디에
 있는가" 를 [0,1] 소프트 타깃으로 만든 것이다. 값이 큰 픽셀일수록 (더 많이 가려져 있고,
@@ -65,7 +67,7 @@ DEFAULTS: Dict[str, Any] = {
         "rgb_dir": "camera/rgb_front",
         "depth_dir": "camera/depth_front",
         "sensor_key": "CAM_FRONT",
-        "offsets_json": "prototype/offsetsFromAllClips.json",
+        "offsets_json": "offsets.json",
         "classes": ["vehicle", "walker"],
     },
     "geometry": {
@@ -353,6 +355,9 @@ class ActorRisk:
     truncated: bool = False
     pixels: Optional[Tuple[np.ndarray, np.ndarray]] = field(default=None, repr=False)
 
+    speed_mps: Optional[float] = None
+    disp_m: Optional[float] = None
+
     def to_dict(self) -> Dict[str, Any]:
         d = {k: v for k, v in self.__dict__.items() if k != "pixels"}
         d["box"] = list(self.box) if self.box else None
@@ -634,7 +639,13 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
             rec.note = "out_of_range"; out.append(rec); continue
 
         # --- 가림도 (분모에서 유리통과·배경 제외) ---
-        off = offsets.get(b.get("type_id", ""), offsets.get("_default", 0.0))
+        # off = offsets.get(b.get("type_id", ""), offsets.get("_default", 0.0))
+        off = offsets.get(b.get("type_id", ""))
+        if off is None:
+            off = offsets.get(f'_class:{b.get("class","")}')
+        if off is None:
+            off = offsets.get("_default", 0.0)
+        off = float(off)
         res = depth[vv, uu] - t - off
         occ_m = res < -float(g["tol_occ"])
         on_m = (res >= -float(g["tol_occ"])) & (res <= float(g["surf_hi"]))
@@ -646,12 +657,28 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
             rec.note = "visible"; out.append(rec); continue
 
         sp = actor_speed(b)
+        rec.speed_mps = round(sp,3) if sp is not None else None
         min_sp = float(cfg["future"]["min_actor_speed_mps"])
+        '''
         if min_sp > 0 and sp is not None and sp < min_sp:
             rec.note = "static"; out.append(rec); continue
-
+        '''
         # --- 미래 조회 ---
         seq = _track_actor(fut_idx, b.get("id"), bool(cfg["future"]["extrapolate_missing"]))
+
+        # static 은 horizon 변위로 본다.
+        # 사각지대 위험은 '지금 멈춰있더라도 곧 튀어나오는' 형태
+        if min_sp > 0:
+            pts = [np.asarray(p, dtype=float) for p in seq if p is not None]
+            if len(pts) >= 2:
+                # 곡선 주행을 고려해, 실제 이동 거리로 계산
+                p0 = pts[0][:2]
+                rec.disp_m = round(float(max(np.linalg.norm(p[:2] - p0) for p in pts[1:])), 3)
+                is_static = rec.disp_m < min_sp * float(cfg["future"]["horizon_s"]) # 0.3 * 2.0 = 0.6m가 임계
+            else :
+                is_static = sp is not None and sp < min_sp # 미래 못 보면 순간 속도 계산
+            if is_static: rec.note = "static"; out.append(rec);continue
+    
         rad = actor_radius(b)
         cf = conflict_time(ego_track, seq, rad, cfg, lon_f)
         if cf is None:

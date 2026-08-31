@@ -89,9 +89,9 @@ def frames(clip, step):
         an = load(files[i]); s = an['sensors']['CAM_FRONT']
         yield i, an, np.array(s['intrinsic'], float), np.array(s['world2cam'], float), load_depth(dp)
 
-def iter_boxes(an, K, W2C, C2W, W, H):
+def iter_boxes(an, K, W2C, C2W, W, H, classes=('vehicle',)):
     for b in an['bounding_boxes']:
-        if b.get('class') != 'vehicle' or 'world_cord' not in b: continue  # walker 확장 지점 / ego 포함 덤프면 id로 제외
+        if b.get('class') not in classes or 'world_cord' not in b: continue  # walker 확장 지점 / ego 포함 덤프면 id로 제외
         r = roi(np.array(b['world_cord'], float), K, W2C, W, H)
         if r is None:
             yield b, None, None; continue
@@ -106,15 +106,17 @@ def theil_sen(x, y, m=4000, seed=0):
     return float(s), float(np.median(y - s * x))
 
 def audit(clips, step):
+    '''
     clips = ["Accident_Town03_Route156_Weather0", "VehicleTurningRoute_Town15_Route443_Weather1", 
-        "YieldToEmergencyVehicle_Town04_Route165_Weather7", "DynamicObjectCrossing_Town2_Route13_Weather6"]
+        "YieldToEmergencyVehicle_Town04_Route165_Weather7", "DynamicObjectCrossing_Town02_Route13_Weather6"]
+    '''
     step = 1
 
     rows = []
     for clip in clips :
         for i, an, K, W2C, D in frames(clip, step):
             C2W = np.linalg.inv(W2C); H, W = D.shape
-            for b, r, hit in iter_boxes(an, K, W2C, C2W, W, H):
+            for b, r, hit in iter_boxes(an, K, W2C, C2W, W, H, classes={'vehicle','walker'}):
                 if hit is None: continue
                 uu, vv, t = hit
                 if not (3 < t.min() < 60): continue
@@ -122,11 +124,12 @@ def audit(clips, step):
                 if (res < BAND[0]).mean() > 0.10: continue   # 가림 있는 박스 → 보정 오염, 제외
                 core = res[(res > BAND[0]) & (res < BAND[1])]
                 if core.size < 20: continue
-                rows.append((float(np.median(t)), float(np.median(core)), b.get('type_id', '?')))
-                
+                rows.append((float(np.median(t)), float(np.median(core)), b.get('type_id', '?'), b.get('class', '?')))
+
     if not rows: print('표본 없음 — 경로/클립 확인'); return
     t  = np.array([r[0] for r in rows]); e = np.array([r[1] for r in rows])
     ty = np.array([r[2] for r in rows])
+    cl = np.array([r[3] for r in rows])
 
     # 기존 테이블 및 오프셋 통계 출력
     print(f'보정 표본 {len(t)}개 (가림≈0 박스만)\n{"구간":<9}{"n":>5}{"res_med(m)":>12}')
@@ -146,6 +149,14 @@ def audit(clips, step):
         if m.sum() >= 8:
             off[u] = float(np.median(e[m])); q1, q3 = np.percentile(e[m], [25, 75])
             print(f'  {u:<42} n={m.sum():>4}  off={off[u]:+.3f}  IQR={q3-q1:.3f}')
+
+    print('\n클래스별 오프셋 (type_id 표본이 부족한 클래스용 폴백)')
+    for c in sorted(set(cl)):
+        m = cl == c
+        if m.sum() >= 8:
+            off[f'_class:{c}'] = float(np.median(e[m]))
+            q1, q3 = np.percentile(e[m], [25, 75])
+            print(f'  {c:<12} n={m.sum():>5}  off={off[f"_class:{c}"]:+.3f}  IQR={q3-q1:.3f}')
             
     json.dump(off, open('offsets.json', 'w'), indent=1)
 
