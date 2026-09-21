@@ -8,7 +8,7 @@
 #
 # 사용:
 #   python b2d_occ.py --selftest
-#   python b2d_occ.py --mode audit --clip <clip1> <clip2> ...   # → offsets.json (t 히스토그램 출력)
+#   python b2d_occ.py --mode audit --step 2 --clip <clip1> <clip2> ...   # → offsets.json (t 히스토그램 출력)
 #   python b2d_occ.py --mode gt --clip <clip> --step 1 --out occ_gt
 
 import gzip, json, glob, os, argparse
@@ -106,17 +106,29 @@ def theil_sen(x, y, m=4000, seed=0):
     return float(s), float(np.median(y - s * x))
 
 def audit(clips, step):
+    import csv
+    import pandas as pd
+    import matplotlib.pyplot as plt
     '''
     clips = ["Accident_Town03_Route156_Weather0", "VehicleTurningRoute_Town15_Route443_Weather1", 
         "YieldToEmergencyVehicle_Town04_Route165_Weather7", "DynamicObjectCrossing_Town02_Route13_Weather6"]
-    '''
+    
     step = 1
-
+    '''
     rows = []
     for clip in clips :
         for i, an, K, W2C, D in frames(clip, step):
             C2W = np.linalg.inv(W2C); H, W = D.shape
-            for b, r, hit in iter_boxes(an, K, W2C, C2W, W, H, classes={'vehicle','walker'}):
+            
+            # mini dataset에서 보행자 offset 불안정. base dataset으로 보완중
+            for b, r, hit in iter_boxes(an, K, W2C, C2W, W, H, classes={'vehicle','walker'}): 
+
+                # box 중심 기준 시야각 계산
+                center, axes, half = box_frame(b)
+                cam_pos = C2W[:3, 3]
+                to_cam = cam_pos - center
+                azimuth = np.degrees(np.arctan2(to_cam @ axes[1], to_cam @ axes[0]))
+                
                 if hit is None: continue
                 uu, vv, t = hit
                 if not (3 < t.min() < 60): continue
@@ -124,19 +136,63 @@ def audit(clips, step):
                 if (res < BAND[0]).mean() > 0.10: continue   # 가림 있는 박스 → 보정 오염, 제외
                 core = res[(res > BAND[0]) & (res < BAND[1])]
                 if core.size < 20: continue
-                rows.append((float(np.median(t)), float(np.median(core)), b.get('type_id', '?'), b.get('class', '?')))
+                rows.append((float(np.median(t)), float(np.median(core)), b.get('type_id', '?'), b.get('class', '?'), r[4], azimuth, b.get('id','?')))
 
     if not rows: print('표본 없음 — 경로/클립 확인'); return
     t  = np.array([r[0] for r in rows]); e = np.array([r[1] for r in rows])
-    ty = np.array([r[2] for r in rows])
-    cl = np.array([r[3] for r in rows])
+    ty = np.array([r[2] for r in rows]); cl = np.array([r[3] for r in rows])
+    trunc = np.array([r[4] for r in rows]); rowsAzimuth = np.array([r[5] for r in rows])
 
     # 기존 테이블 및 오프셋 통계 출력
     print(f'보정 표본 {len(t)}개 (가림≈0 박스만)\n{"구간":<9}{"n":>5}{"res_med(m)":>12}')
     for lo, hi in [(3,10),(10,15),(15,20),(20,30),(30,40),(40,60)]:
         m = (t >= lo) & (t < hi)
         if m.sum(): print(f'{f"{lo}-{hi}m":<9}{m.sum():>5}{np.median(e[m]):>12.3f}')
-        
+
+    with open('audit.csv', 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['t', 'res', 'type_id', 'class', 'trunc', 'azimuth'])
+        w.writerows(rows)
+
+    df = pd.read_csv('audit.csv')
+    bins = [3,10,15,20,30,40,60]
+    df['bucket'] = pd.cut(df['t'], bins=bins)
+
+    # 인스턴스 당 1개의 행으로 줄이기 - 30~40m 스파이크 완화 기대
+    # 같은 차량을 여러 프레임에서 관측한 경우, t가 달라서 bucket이 달라질 수 있음. 따라서 clip+box_id 기준으로 그룹화 후 중앙값으로 집계
+    df_dedup = df.groupby(['clip', 'box_id']).agg(
+        t=('t', 'median'), res=('res', 'median'),
+        azimuth=('azimuth', 'median'), type_id=('type_id', 'first')
+    ).reset_index()
+    '''
+    # 중앙값 크로스탭
+    pivot_med = df.pivot_table(index='type_id', columns='bucket', values='res', aggfunc='median')
+    # 표본 수 크로스탭
+    pivot_count = df.pivot_table(index='type_id', columns='bucket', values='res', aggfunc='count')
+    '''
+    pivot_med = df_dedup.pivot_table(index='type_id', columns='bucket', values='res', aggfunc='median')
+    pivot_count = df_dedup.pivot_table(index='type_id', columns='bucket', values='res', aggfunc='count')
+
+    print()
+    print("중앙값 크로스탭")
+    print(pivot_med.round(3)); print()
+    print("표본 수 크로스탭")
+    print(pivot_count)
+
+    ''' 시각적으로 확인
+    색 - type 구분.
+    t 커질수록 res도 커짐 -> 거리비례 성분 존재. (차종별로 오프셋 보정 필요)
+    '''
+    for tid, g in df.groupby('type_id'):
+        plt.scatter(g['t'], g['res'], s=8, alpha=0.4, label=tid)
+    plt.legend(fontsize=6); plt.xlabel('t (m)'); plt.ylabel('res (m)')
+    plt.savefig('res_by_type_distance.png', dpi=150)
+
+    # azimuth-distance 교란 여부 직접 확인
+    plt.scatter(df_dedup['t'], df_dedup['azimuth'], s=10, alpha=0.4)
+    plt.xlabel('t (m)'); plt.ylabel('azimuth (deg)')
+    plt.savefig('azimuth_by_distance.png', dpi=150)
+
     if len(t) < 10: print('표본 부족 — 클립 추가 필요'); return
     a, b0 = theil_sen(t, e)
     print(f'\nTheil-Sen: res = {a:+.5f}*t {b0:+.3f}')
