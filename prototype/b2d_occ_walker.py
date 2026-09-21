@@ -12,15 +12,13 @@
 # 왜 '사람' 을 예외로 두는가  (차량 offset 연산 vs 보행자 offset 연산)
 # ──────────────────────────────────────────────────────────────────────────
 # offset 은 res = depth - t - off 의 기준면 보정값이다. t 는 OBB 앞면의 z-depth 이고
-# 실제로 보이는 표면은 그보다 조금 뒤에 있으므로 그 간극을 offset 으로 흡수한다.
+# 실제와의 간극을 offset 으로 흡수한다.
 #
 # [차량]  OBB 가 차체를 거의 꽉 채운다. 박스에 들어온 레이는 대부분 차체를 맞고,
 #         잔차는 좁은 단봉 분포가 된다. 그래서 '밴드 안 잔차의 중앙값' = 차종 상수.
 #
 # [보행자] 같은 가정이 세 군데에서 깨진다.
-#   (1) 박스 >> 몸통.  CARLA walker OBB 는 팔·다리를 모두 감싸 상면 투영이 대략
-#       0.6 x 0.6 m 인데 실제 몸통 단면은 0.3 m 안팎이다. 박스 안 레이의 절반 이상이
-#       몸통 옆을 스쳐 '배경' 을 맞고, 잔차에 큰 + 꼬리를 만든다.
+#   (1) 박스 >> 몸통. 박스 안 레이의 절반 이상이 몸통 옆을 스쳐 '배경' 을 맞고, 잔차에 큰 + 꼬리를 만든다.
 #   (2) BAND 상한 2.0 m 가 무의미.  차량은 앞면 뒤 0~2 m 에 표면이 있는 게 맞지만
 #       보행자 몸통 깊이는 0.3~0.6 m 다. (-0.6, 2.0) 밴드는 몸통을 지나 1~2 m 뒤의
 #       지면/벽을 맞은 레이를 그대로 core 에 넣어 중앙값을 + 쪽으로 끌어올린다.
@@ -43,9 +41,14 @@
 #      중앙값이 끌려가지 않는다.
 #   D. 게이트 : 거리 3~30 m, 화면에 잘린 박스 제외(몸통 창 중심이 어긋남),
 #      몸통 레이 비율 >= 0.25, 가림 오염 >= 0.10 이면 제외.
-#   E. 집계 : type_id n >= 5 이고 IQR <= 0.35 일 때만 차종별 offset 기록.
-#      불안정하면 기록하지 않고 _class:walker 폴백에 맡긴다.
-#      n / IQR / MAD 를 offsets_stats.json 에 남겨 재보정 판단 근거를 보존한다.
+#   E. 집계 : ★ n 은 '관측 행' 이 아니라 '(clip, box_id) 인스턴스' 로 센다.
+#      같은 보행자를 100 프레임 보면 행은 100 개지만 독립 표본은 1 명이다. 행 수로
+#      집계하면 표본이 충분한 것처럼 보이고 IQR 도 실제보다 좁게 나온다. 인스턴스별
+#      중앙값으로 먼저 접은 뒤, 그 사이의 IQR 을 본다 — 이것이 곧 "이 오프셋을 처음
+#      보는 보행자에게 써도 되는가" 를 재는 값이다.
+#      보정 목표는 **IQR <= 0.20 하나** 이고, min_inst 는 IQR 이 의미를 갖기 위한
+#      계산 하한일 뿐이다. n / IQR / MAD / 인스턴스 내 퍼짐을 offsets_stats.json 에
+#      남겨 재보정 판단 근거를 보존한다.
 #
 # 사용:
 #   python b2d_occ_walker.py --selftest
@@ -54,6 +57,7 @@
 #   python b2d_occ_walker.py --mode gt --clip <clip> --step 1 --out occ_gt
 
 import gzip, json, glob, os, csv, argparse
+import random
 import numpy as np
 from PIL import Image
 
@@ -62,18 +66,21 @@ MIN_RAYS, BUDGET = 20, 6000      # 박스당 최대 레이 수 예산 -> stride 
 
 # ------------------------------------------------- 클래스별 예외 규칙 (audit) ----
 # torso = (u 중앙 비율, v 시작 비율, v 끝 비율) / None 이면 ROI 전체 사용
+# max_iqr  : ★ 보정 목표. 이 값을 넘으면 오프셋을 쓰지 않는다.
+# min_inst : 목표가 아니라 '계산 하한'. 인스턴스가 1~2 개면 IQR 이 0 에 가깝게 나와
+#            목표를 무의미하게 통과하므로, IQR 이 의미를 갖는 최소 개수만 요구한다.
 CLASS_RULES = {
     'vehicle': dict(
         band=(-0.6, 2.0), t_range=(3.0, 60.0), torso=None,
         min_core=20, min_body_frac=0.0, occ_contam=0.10,
-        stat='median', min_n_type=8, min_n_class=8,
+        stat='median', min_inst=8,
         max_iqr=None, skip_truncated=False, band_from_box=False,
     ),
     'walker': dict(
         band=(-0.35, 0.80), t_range=(3.0, 30.0), torso=(0.60, 0.15, 0.65),
         min_core=8, min_body_frac=0.25, occ_contam=0.10,
-        stat='lower_median', min_n_type=5, min_n_class=5,
-        max_iqr=0.35, skip_truncated=True, band_from_box=True,
+        stat='lower_median', min_inst=3,
+        max_iqr=0.20, skip_truncated=True, band_from_box=True,
     ),
 }
 
@@ -225,6 +232,18 @@ def frames(clip, step):
         yield i, an, np.array(s['intrinsic'], float), np.array(s['world2cam'], float), load_depth(dp)
 
 
+def sample_clips(root, count, seed):
+    """Return a reproducible random sample of valid Bench2Drive clip directories."""
+    candidates = sorted(
+        path for path in glob.glob(os.path.join(root, '*'))
+        if os.path.isdir(path) and os.path.isdir(os.path.join(path, 'anno'))
+    )
+    if not candidates:
+        raise FileNotFoundError(f'클립을 찾을 수 없습니다: {root}')
+    rng = random.Random(seed)
+    return rng.sample(candidates, min(count, len(candidates)))
+
+
 def iter_boxes(an, K, W2C, C2W, W, H, classes=('vehicle', 'walker')):
     """원본과 달리 half(반크기) 도 같이 돌려준다 — walker 밴드를 기하에서 유도해야 한다."""
     for b in an['bounding_boxes']:
@@ -249,6 +268,18 @@ def theil_sen(x, y, m=4000, seed=0):
 
 def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
           csv_path='audit.csv'):
+    """표면 오프셋 보정.
+
+    ★ n 의 정의 (재정의됨)
+    ---------------------
+    같은 보행자를 100 프레임 관측하면 행은 100 개지만 독립 표본은 1 명이다.
+    행 수를 n 으로 쓰면 표본이 충분한 것처럼 보이고 IQR 도 실제보다 좁게 나온다.
+    그래서 집계 전에 (clip, box_id) 단위 중앙값으로 접어 **인스턴스 1개 = 표본 1개**
+    로 만든다. IQR 은 인스턴스들 사이의 퍼짐이고, 그것이 "이 오프셋을 처음 보는
+    보행자에게 써도 되는가" 를 재는 값이다.
+
+    보정 목표는 IQR <= rule['max_iqr'] (walker 0.20) 하나뿐이다.
+    """
     rows, drop = [], {}
 
     def note(cls, why):
@@ -311,18 +342,46 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
                     'box_id', 'clip', 'body_frac', 'n_core'])
         w.writerows(rows)
 
-    t  = np.array([r[0] for r in rows]); e  = np.array([r[1] for r in rows])
-    ty = np.array([r[2] for r in rows]); cl = np.array([r[3] for r in rows])
+    # ---------------- 인스턴스 단위로 접기 ((clip, box_id) = 표본 1개) ----------------
+    inst = {}
+    for t_med, res_v, tid, cls, trunc, az, bid, cname, bfrac, ncore in rows:
+        d = inst.setdefault((cname, bid),
+                            dict(res=[], t=[], type_id=tid, cls=cls, clip=cname, box_id=bid))
+        d['res'].append(res_v); d['t'].append(t_med)
+    for d in inst.values():
+        a = np.asarray(d['res'], float)
+        d['res_med'] = float(np.median(a))
+        d['t_med'] = float(np.median(d['t']))
+        d['n_obs'] = int(a.size)
+        # 인스턴스 '안' 의 퍼짐. 이게 크면 표본을 늘려도 IQR 은 안 좁아진다
+        # (측정 잡음 · 자세 변화). 인스턴스 '사이' 의 IQR 과 구분해서 봐야 한다.
+        d['spread'] = float(np.subtract(*np.percentile(a, [75, 25]))) if a.size >= 4 else float('nan')
 
-    print(f'보정 표본 {len(t)}개 (가림 오염 박스 제외)')
+    with open('audit_instances.csv', 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['clip', 'box_id', 'class', 'type_id', 't_med', 'res_med', 'n_obs', 'spread'])
+        for d in inst.values():
+            w.writerow([d['clip'], d['box_id'], d['cls'], d['type_id'],
+                        round(d['t_med'], 2), round(d['res_med'], 4), d['n_obs'],
+                        '' if np.isnan(d['spread']) else round(d['spread'], 4)])
+
+    vals = list(inst.values())
+    t  = np.array([d['t_med'] for d in vals]); e = np.array([d['res_med'] for d in vals])
+    ty = np.array([d['type_id'] for d in vals]); cl = np.array([d['cls'] for d in vals])
+    spread = np.array([d['spread'] for d in vals])
+
+    print(f'관측 행 {len(rows)}개 -> 인스턴스 {len(vals)}개 (가림 오염 박스 제외)')
     for c in sorted(set(cl)):
-        print(f'  {c:<8} n={int((cl == c).sum())}')
+        m = cl == c
+        sp = spread[m][~np.isnan(spread[m])]
+        print(f'  {c:<8} 인스턴스 {int(m.sum()):>5}  관측행 {int(sum(d["n_obs"] for d in vals if d["cls"] == c)):>6}'
+              + (f'  인스턴스내 퍼짐(중앙값) {np.median(sp):.3f}' if sp.size else ''))
     print('탈락 사유:', {k: v for k, v in sorted(drop.items(), key=lambda x: -x[1])})
 
-    print(f'\n{"구간":<9}{"n":>5}{"res_med(m)":>12}')
+    print(f'\n{"구간":<9}{"inst":>6}{"res_med(m)":>12}')
     for lo, hi in [(3,10),(10,15),(15,20),(20,30),(30,40),(40,60)]:
         m = (t >= lo) & (t < hi)
-        if m.sum(): print(f'{f"{lo}-{hi}m":<9}{m.sum():>5}{np.median(e[m]):>12.3f}')
+        if m.sum(): print(f'{f"{lo}-{hi}m":<9}{m.sum():>6}{np.median(e[m]):>12.3f}')
 
     if len(t) >= 10:
         a, b0 = theil_sen(t, e)
@@ -330,50 +389,73 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         print('판정:', 'SCALE 재검토 (거리비례 성분 큼)' if abs(a) > 0.008
               else 'SCALE=1.0 유지, 오프셋은 차종별로 보정')
 
-    # ---------------------------------------------------------- 집계 ----
+    # ------------------------------- 집계 (n = 인스턴스 수) -------------------------------
     off = {'_default': float(np.median(e))}
-    stats = {'_default': robust_stats(e), '_drop': drop, '_rules': CLASS_RULES}
+    stats = {'_default': robust_stats(e), '_n_rows': len(rows), '_n_inst': len(vals),
+             '_drop': drop, '_rules': CLASS_RULES, '_n_unit': 'instance=(clip,box_id)'}
 
     print(f'\n차종별 표면 오프셋 -> {out_json}  (_default={off["_default"]:+.3f})')
+    print(f'{"  목표: IQR <= max_iqr (인스턴스 사이 퍼짐). n 은 계산 하한일 뿐":<70}')
     for u in sorted(set(ty)):
         m = ty == u
         c = cl[m][0]; ru = rule_for(c)
         st = robust_stats(e[m]); stats[u] = dict(st, cls=c)
-        if st['n'] < ru['min_n_type']:
-            stats[u]['kept'] = False; stats[u]['why'] = 'n_too_small'
-            print(f'  [skip] {u:<40} n={st["n"]:>4}  (n < {ru["min_n_type"]})')
+        if st['n'] < ru['min_inst']:
+            stats[u].update(kept=False, why='below_min_inst')
+            print(f'  [skip] {u:<40} inst={st["n"]:>4}  (IQR 계산 하한 {ru["min_inst"]} 미만)')
             continue
         if ru['max_iqr'] is not None and st['iqr'] > ru['max_iqr']:
-            # 보행자는 표본이 적어 '값이 나오는 것' 보다 '안 흔들리는 것' 이 중요하다.
-            stats[u]['kept'] = False; stats[u]['why'] = 'iqr_unstable'
-            print(f'  [skip] {u:<40} n={st["n"]:>4}  IQR={st["iqr"]:.3f} > {ru["max_iqr"]}'
+            stats[u].update(kept=False, why='iqr_over_target')
+            print(f'  [skip] {u:<40} inst={st["n"]:>4}  IQR={st["iqr"]:.3f} > 목표 {ru["max_iqr"]}'
                   f'  -> 클래스 폴백에 위임')
             continue
         off[u] = st['med']; stats[u]['kept'] = True
-        print(f'  {u:<42} n={st["n"]:>4}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}')
+        print(f'  {u:<42} inst={st["n"]:>4}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}')
 
     print('\n클래스별 오프셋 (type_id 표본이 부족한 클래스용 폴백)')
     for c in sorted(set(cl)):
         m = cl == c; ru = rule_for(c)
         st = robust_stats(e[m]); key = f'_class:{c}'; stats[key] = st
-        if st['n'] < ru['min_n_class']:
-            stats[key]['kept'] = False; stats[key]['why'] = 'n_too_small'
-            print(f'  [skip] {c:<12} n={st["n"]:>5}  (n < {ru["min_n_class"]})')
+        if st['n'] < ru['min_inst']:
+            stats[key].update(kept=False, why='below_min_inst')
+            print(f'  [skip] {c:<12} inst={st["n"]:>5}  (IQR 계산 하한 {ru["min_inst"]} 미만)')
             continue
         off[key] = st['med']; stats[key]['kept'] = True
+        tgt = ru['max_iqr']
         flag = ''
-        if ru['max_iqr'] is not None and st['iqr'] > ru['max_iqr']:
-            flag = '  <-- 불안정: base dataset 으로 표본 확대 권장'
-        print(f'  {c:<12} n={st["n"]:>5}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}{flag}')
+        if tgt is not None:
+            flag = f'  목표 IQR<={tgt}  -> ' + ('달성' if st['iqr'] <= tgt else '미달')
+        print(f'  {c:<12} inst={st["n"]:>5}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}{flag}')
 
-    if '_class:walker' not in off:
-        print('\n[경고] walker 표본이 부족해 _class:walker 오프셋을 내지 못했다.\n'
-              '       보행자는 _default(차량 중심) 값을 쓰게 되며 GT 품질이 떨어진다.\n'
-              '       DynamicObjectCrossing / VehicleTurningRoute 계열 클립을 추가할 것.')
+    # ------------------------------- 목표 판정 -------------------------------
+    wk = stats.get('_class:walker')
+    tgt = rule_for('walker')['max_iqr']
+    print('\n' + '=' * 72)
+    if wk is None:
+        print(f'보정 목표 (walker IQR <= {tgt}) : 판정 불가 — walker 인스턴스가 없다')
+    elif wk['n'] < rule_for('walker')['min_inst']:
+        print(f'보정 목표 (walker IQR <= {tgt}) : 판정 불가 — 인스턴스 {wk["n"]}개'
+              f' (IQR 이 의미를 가지려면 {rule_for("walker")["min_inst"]}개 이상)')
+    elif wk['iqr'] <= tgt:
+        print(f'보정 목표 달성 — walker IQR={wk["iqr"]:.3f} <= {tgt}'
+              f'  (인스턴스 {wk["n"]}개, off={wk["med"]:+.3f})')
+    else:
+        sp_w = spread[cl == 'walker']; sp_w = sp_w[~np.isnan(sp_w)]
+        within = float(np.median(sp_w)) if sp_w.size else float('nan')
+        print(f'보정 목표 미달 — walker IQR={wk["iqr"]:.3f} > {tgt} (인스턴스 {wk["n"]}개)')
+        if not np.isnan(within) and within > 0.6 * wk['iqr']:
+            print(f'  진단: 인스턴스 "안" 퍼짐이 {within:.3f} 로 이미 IQR 의 대부분이다.')
+            print('        -> 클립을 늘려도 IQR 은 안 좁아진다. 몸통 창/밴드를 조이거나')
+            print('           t_range 상한을 낮춰 원거리 잡음을 빼는 쪽이 맞다.')
+        else:
+            print('  진단: 퍼짐이 주로 인스턴스 "사이" 에서 온다 (보행자마다 다르다).')
+            print('        -> 깨끗한 보행자가 많은 클립을 더 넣으면 좁아질 여지가 있다.')
+            print('           b2d_walker_scan.py 로 후보 클립을 먼저 고를 것.')
+    print('=' * 72)
 
     json.dump(off, open(out_json, 'w'), indent=1)
     json.dump(stats, open(stats_json, 'w'), indent=1, ensure_ascii=False)
-    print(f'\n저장: {out_json} / {stats_json} / {csv_path}')
+    print(f'\n저장: {out_json} / {stats_json} / {csv_path} / audit_instances.csv')
 
 
 # ------------------------------------------------------------------ gt ----
@@ -489,6 +571,12 @@ def selftest():
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--clip', nargs='*', default=[])
+    ap.add_argument('--clip-root', default='/home/pcconn/jolup/segformerTCP/data/raw/bench2drive/base/clips',
+                    help='--clip 미지정 시 클립을 찾을 기본 디렉터리')
+    ap.add_argument('--num-clips', type=int, default=150,
+                    help='audit에서 무작위로 조회할 클립 수')
+    ap.add_argument('--seed', type=int, default=0,
+                    help='audit 클립 샘플링 시드')
     ap.add_argument('--mode', choices=['audit', 'gt'], default='audit')
     ap.add_argument('--out', default='occ_gt')
     ap.add_argument('--step', type=int, default=1, help='audit=1~3, gt=1 권장')
@@ -499,7 +587,9 @@ if __name__ == '__main__':
     if args.selftest:
         selftest()
     elif args.mode == 'audit':
-        audit(args.clip, max(1, args.step), out_json=args.offsets, stats_json=args.stats)
+        clips = args.clip or sample_clips(args.clip_root, args.num_clips, args.seed)
+        print(f'audit 대상 클립: {len(clips)}개 (seed={args.seed})')
+        audit(clips, max(1, args.step), out_json=args.offsets, stats_json=args.stats)
     else:
         off = json.load(open(args.offsets)) if os.path.exists(args.offsets) else {}
         if not off: print('경고: offsets.json 없음 -> 오프셋 0 (audit 먼저 권장)')
