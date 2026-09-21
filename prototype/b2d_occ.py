@@ -12,6 +12,7 @@
 #   python b2d_occ.py --mode gt --clip <clip> --step 1 --out occ_gt
 
 import gzip, json, glob, os, argparse
+import random
 import numpy as np
 from PIL import Image
 
@@ -88,6 +89,17 @@ def frames(clip, step):
         if not os.path.exists(dp): continue
         an = load(files[i]); s = an['sensors']['CAM_FRONT']
         yield i, an, np.array(s['intrinsic'], float), np.array(s['world2cam'], float), load_depth(dp)
+
+def sample_clips(root, count, seed):
+    """Return a reproducible random sample of valid Bench2Drive clip directories."""
+    candidates = sorted(
+        path for path in glob.glob(os.path.join(root, '*'))
+        if os.path.isdir(path) and os.path.isdir(os.path.join(path, 'anno'))
+    )
+    if not candidates:
+        raise FileNotFoundError(f'클립을 찾을 수 없습니다: {root}')
+    rng = random.Random(seed)
+    return rng.sample(candidates, min(count, len(candidates)))
 
 def iter_boxes(an, K, W2C, C2W, W, H, classes=('vehicle',)):
     for b in an['bounding_boxes']:
@@ -264,6 +276,12 @@ def selftest():
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--clip', nargs='*', default=[])
+    ap.add_argument('--clip-root', default='/home/pcconn/jolup/segformerTCP/data/raw/bench2drive/base/clips',
+                    help='--clip 미지정 시 클립을 찾을 기본 디렉터리')
+    ap.add_argument('--num-clips', type=int, default=150,
+                    help='audit에서 무작위로 조회할 클립 수')
+    ap.add_argument('--seed', type=int, default=0,
+                    help='audit 클립 샘플링 시드')
     ap.add_argument('--mode', choices=['audit', 'gt'], default='audit')
     ap.add_argument('--out', default='occ_gt')
     ap.add_argument('--step', type=int, default=3, help='audit=3 권장, gt=1 권장')
@@ -273,7 +291,9 @@ if __name__ == '__main__':
     if args.selftest:
         selftest()
     elif args.mode == 'audit':
-        audit(args.clip, args.step)
+        clips = args.clip or sample_clips(args.clip_root, args.num_clips, args.seed)
+        print(f'audit 대상 클립: {len(clips)}개 (seed={args.seed})')
+        audit(clips, args.step)
     else:
         off = json.load(open(args.offsets)) if os.path.exists(args.offsets) else {}
         if not off: print('경고: offsets.json 없음 → 오프셋 0 (audit 먼저 권장)')
