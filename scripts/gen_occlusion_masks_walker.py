@@ -41,7 +41,32 @@ import importlib.util
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+MARKERS = ("scripts/gen_occlusion_masks.py", "src/blindspot/occlusion_gt.py")
+
+
+def find_repo_root():
+    """저장소 루트를 찾는다.
+
+    이 파일이 scripts/ 안에 있다고 가정하지 않는다.
+    자기 위치와 현재 디렉터리에서 위로 올라가며 표식 파일 두 개를 찾는다.
+    """
+    here = Path(__file__).resolve()
+    for start in (here.parent, *here.parents, Path.cwd().resolve(), *Path.cwd().resolve().parents):
+        if all((start / m).exists() for m in MARKERS):
+            return start
+    sys.exit(
+        "[error] 저장소 루트를 찾지 못했습니다.\n"
+        f"  찾는 표식: {', '.join(MARKERS)}\n"
+        f"  이 파일 위치: {here}\n"
+        f"  현재 디렉터리: {Path.cwd()}\n"
+        "  -> SegformerTCP 저장소 루트에서 실행하거나, 아래처럼 제자리에 두십시오:\n"
+        "       mv gen_occlusion_masks_walker.py scripts/\n"
+        "       mv b2d_occ_walker.py b2d_walker_scan.py prototype/\n"
+        "       # occlusion_gt_walker.py 는 src/blindspot/ 에"
+    )
+
+
+REPO_ROOT = find_repo_root()
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 

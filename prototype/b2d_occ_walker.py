@@ -378,16 +378,32 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
               + (f'  인스턴스내 퍼짐(중앙값) {np.median(sp):.3f}' if sp.size else ''))
     print('탈락 사유:', {k: v for k, v in sorted(drop.items(), key=lambda x: -x[1])})
 
-    print(f'\n{"구간":<9}{"inst":>6}{"res_med(m)":>12}')
-    for lo, hi in [(3,10),(10,15),(15,20),(20,30),(30,40),(40,60)]:
-        m = (t >= lo) & (t < hi)
-        if m.sum(): print(f'{f"{lo}-{hi}m":<9}{m.sum():>6}{np.median(e[m]):>12.3f}')
-
-    if len(t) >= 10:
-        a, b0 = theil_sen(t, e)
-        print(f'\nTheil-Sen: res = {a:+.5f}*t {b0:+.3f}')
-        print('판정:', 'SCALE 재검토 (거리비례 성분 큼)' if abs(a) > 0.008
-              else 'SCALE=1.0 유지, 오프셋은 차종별로 보정')
+    # ★ 거리 진단은 반드시 클래스별로 본다.
+    # walker 는 3~30 m 에만 존재하고 offset 이 vehicle 보다 0.2 가량 작다. 두 클래스를
+    # 섞어서 구간 중앙값을 내면 근거리는 walker 가 끌어내리고 원거리는 vehicle 만 남아,
+    # '클래스 구성의 변화' 가 '거리 비례 성분' 으로 둔갑한다. Theil-Sen 도 마찬가지다.
+    BINS = [(3,10),(10,15),(15,20),(20,30),(30,40),(40,60)]
+    print('\n거리 구간별 잔차 중앙값 (클래스별)')
+    for c in sorted(set(cl)):
+        mc = cl == c
+        cells = []
+        for lo, hi in BINS:
+            m = mc & (t >= lo) & (t < hi)
+            cells.append((f'{lo}-{hi}m', int(m.sum()),
+                          float(np.median(e[m])) if m.sum() else None))
+        print(f'  [{c}]')
+        print('    구간 ' + ' '.join(f'{k:>8}' for k, _, _ in cells))
+        print('    inst ' + ' '.join(f'{n:>8}' for _, n, _ in cells))
+        print('    res  ' + ' '.join((f'{v:>8.3f}' if v is not None else f'{"-":>8}')
+                                     for _, _, v in cells))
+        tc, ec = t[mc], e[mc]
+        if tc.size >= 10:
+            a, b0 = theil_sen(tc, ec)
+            verdict = ('SCALE 재검토 (거리비례 성분 큼)' if abs(a) > 0.008
+                       else 'SCALE=1.0 유지, 오프셋은 차종별 상수로 충분')
+            print(f'    Theil-Sen: res = {a:+.5f}*t {b0:+.3f}  -> {verdict}')
+        else:
+            print(f'    Theil-Sen: 인스턴스 {tc.size}개 — 판정 보류')
 
     # ------------------------------- 집계 (n = 인스턴스 수) -------------------------------
     off = {'_default': float(np.median(e))}
@@ -410,7 +426,13 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
                   f'  -> 클래스 폴백에 위임')
             continue
         off[u] = st['med']; stats[u]['kept'] = True
-        print(f'  {u:<42} inst={st["n"]:>4}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}')
+        # IQR 은 사분위 '사이' 거리라 n 이 작으면 몇 개 값만으로 정해진다. 통과했어도
+        # 표본이 적으면 '안정적' 이 아니라 '퍼짐을 아직 못 본 것' 일 수 있다.
+        weak = st['n'] < 8
+        stats[u]['weak_sample'] = bool(weak)
+        print(f'  {u:<42} inst={st["n"]:>4}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}'
+              + ('   [주의] n 이 작아 IQR 이 낙관적일 수 있다 — 폴백과 값이 비슷하면 빼는 게 안전'
+                 if weak else ''))
 
     print('\n클래스별 오프셋 (type_id 표본이 부족한 클래스용 폴백)')
     for c in sorted(set(cl)):
