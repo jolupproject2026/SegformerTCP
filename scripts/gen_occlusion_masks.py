@@ -22,7 +22,9 @@ scenario_id(str) / timestamp(float32) 이며, 모두 allow_pickle=False 로 읽�
 --------------------------------------
 * split 은 **클립 단위**로 나눈다. 같은 클립의 인접 프레임은 거의 동일하므로
   프레임 단위 랜덤 분할은 val/test 를 낙관적으로 오염시킨다 (temporal leakage).
-* 위험 actor 가 하나도 없어 마스크가 전부 0 인 프레임은 '안전한 상황' 샘플이다.
+* 마스크 = 지금 가려진 모든 vehicle/walker (occlusion_gt.py 참고). 미래 경로 진입
+  위험도는 평가용으로 records 의 eval_risk 에만 남는다.
+* 가려진 actor 가 하나도 없어 마스크가 전부 0 인 프레임은 '안전한 상황' 샘플이다.
   버리지 않되 전부 넣지도 않는다. --neg-ratio (기본 0.3) 만큼 결정적으로
   샘플링한다. 1.0 이면 전부 저장, 0.0 이면 전부 제외.
 * 클립 끝 horizon(=horizon_s * fps) 프레임은 미래를 끝까지 볼 수 없어 라벨이
@@ -33,6 +35,10 @@ scenario_id(str) / timestamp(float32) 이며, 모두 allow_pickle=False 로 읽�
 ----
     # 무엇이 만들어질지 먼저 확인
     python scripts/gen_occlusion_masks.py --data-root /data/raw --dry-run
+    
+    # 파라미터 튜닝 전 소규모 확인 (클립 2개 x 프레임 30개)
+    python scripts/gen_occlusion_masks.py --data-root /data/raw \
+        --limit-clips 2 --neg-ratio 1.0 --dump-records
 
     # 실제 생성
     python scripts/gen_occlusion_masks.py \
@@ -40,11 +46,7 @@ scenario_id(str) / timestamp(float32) 이며, 모두 allow_pickle=False 로 읽�
         --out-root  /home/pcconn/jolup/segformerTCP/data/occlusion_mask_dataset \
         --config    configs/occlusion_mask.yaml \
         --workers 8 --overlay-every 200
-
-    # 파라미터 튜닝 전 소규모 확인 (클립 2개 x 프레임 30개)
-    python scripts/gen_occlusion_masks.py --data-root /data/raw \
-        --limit-clips 2 --neg-ratio 1.0 --dump-records
-         
+     
     ‼️ 재실행 시 --overwrite 플래그 추가
 """
 from __future__ import annotations
@@ -165,15 +167,25 @@ def read_rgb(path: str) -> np.ndarray:
 
 
 def save_overlay(rgb: np.ndarray, mask: np.ndarray, path: Path,
-                 alpha: float = 0.6) -> None:
-    """정렬 눈검증용. 빨강이 진할수록 risk 가 높은 픽셀."""
+                 alpha: float = 0.6, recs: Optional[Sequence[Any]] = None) -> None:
+    """정렬 눈검증용. 칠해진 actor 는 빨간 박스로 테두리."""
     if Image is None:  # pragma: no cover
         return
     m = np.clip(mask, 0.0, 1.0).astype(np.float32)[..., None] * float(alpha)
     red = np.array([255.0, 40.0, 40.0], dtype=np.float32)
-    ov = rgb.astype(np.float32) * (1.0 - m) + red * m
+    ov = np.clip(rgb.astype(np.float32) * (1.0 - m) + red * m, 0, 255).astype(np.uint8)
+    im = Image.fromarray(ov)
+    if recs:
+        from PIL import ImageDraw
+        dr = ImageDraw.Draw(im)
+        for r in recs:
+            if getattr(r, "weight", 0.0) > 0.0 and getattr(r, "box", None):
+                u0, v0, u1, v1 = r.box
+                dr.rectangle([u0, v0, u1, v1], outline=(255, 0, 0), width=3)
+                dr.text((u0 + 3, max(v0 - 12, 0)),
+                        f"{r.cls[0]} occ={r.occl_ratio:.2f}", fill=(255, 0, 0))
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(np.clip(ov, 0, 255).astype(np.uint8)).save(path)
+    im.save(path)
 
 
 def frame_timestamp(anno: Dict[str, Any], index: int, fps: float) -> float:
@@ -292,7 +304,7 @@ def process_clip(task: Dict[str, Any]) -> Dict[str, Any]:
             save_sample(out_path, rgb, mask, frame_id, clip_name, ts,
                         compress=opt["compress"])
 
-            risky = [r for r in recs if r.weight > 0.0]
+            occluded = [r for r in recs if r.weight > 0.0]
             row = {
                 "file": str(out_path.relative_to(Path(opt["out_root"]))),
                 "split": split,
@@ -306,7 +318,8 @@ def process_clip(task: Dict[str, Any]) -> Dict[str, Any]:
                 "active_ratio": round(float((mask > 0.0).mean()), 8),
                 "active_ratio_p50": round(float((mask > 0.5).mean()), 8),
                 "n_actors": len(recs),
-                "n_risky": len(risky),
+                "n_occluded": len(occluded),                       # 마스크에 칠해진 actor
+                "n_eval_risk": sum(1 for r in recs if r.eval_risk > 0.0),  # 평가용 위험 actor
                 "empty": is_empty,
             }
             result["rows"].append(row)
@@ -321,6 +334,7 @@ def process_clip(task: Dict[str, Any]) -> Dict[str, Any]:
                 save_overlay(
                     rgb, mask,
                     Path(opt["out_root"]) / "overlays" / f"{clip_name}_{i:05d}.png",
+                    recs=recs,
                 )
 
     except Exception as exc:  # noqa: BLE001
@@ -592,7 +606,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         share = f"{e/w:.0%}" if w else "-"
         print(f"  {s:<6} {w:>7}개  (안전 상황 {e}개, {share})")
     if active_ratios:
-        print(f"  위험 프레임 활성픽셀 비율  평균 {np.mean(active_ratios):.3%} / "
+        print(f"  가려짐 프레임 활성픽셀 비율  평균 {np.mean(active_ratios):.3%} / "
               f"중앙값 {np.median(active_ratios):.3%}")
     if skipped_total:
         print("  건너뜀: " + ", ".join(f"{k}={v}" for k, v in

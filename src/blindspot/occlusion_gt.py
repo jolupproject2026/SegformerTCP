@@ -13,9 +13,11 @@
   5) 정지 상태 (static) : Horizon 구간에서 움직이는지 판단.
                         현재 프레임의 순간 속도가 0인지를 보지 않고, 앞으로 움직이는지/traffic이나 주차된 차인지를 판단
 
-즉 "지금은 가려져 보이지 않지만 H 초 안에 내 주행 경로로 튀어나올 물체가 지금 화면의 어디에
-있는가" 를 [0,1] 소프트 타깃으로 만든 것이다. 값이 큰 픽셀일수록 (더 많이 가려져 있고,
-더 빨리, 더 경로 중앙으로) 진입한다.
+★ GT 마스크 정의
+   마스크 = "지금 (일부라도) 가려진 모든 vehicle/walker 가 현재 화면의 어디에 있는가".
+   정지/주차 여부, ego 경로 진입 여부, 진입 시각과 무관하게 전부 칠한다 (config mask.*).
+   위 2)~5) 의 미래 조우·위험도는 TCP 를 CARLA 에서 평가할 때 쓰는 기준으로만 계산해
+   record 의 eval_risk / eval_note 에 남기며, 마스크 값에는 쓰지 않는다.
 
 ★ 규약 1 — 좌표계 (b2d_occ.py 와 동일, 절대 변경 금지)
    CARLA depth = 카메라 평면 z-depth. rays_obb 의 방향벡터는 전방 성분이 1 이므로 t == z-depth.
@@ -102,6 +104,13 @@ DEFAULTS: Dict[str, Any] = {
         "min_actor_speed_mps": 0.3,
         "extrapolate_missing": True,
     },
+    # GT 마스크 정의: 가려진 actor 전부
+    "mask": {
+        "occ_min": 0.05,                  # occl_ratio 가 이 이상이면 '가려짐' (depth/offset 노이즈 바닥)
+        "value": "binary",                # binary(1.0) | occl_ratio
+        "class_weight": {"vehicle": 1.0, "walker": 1.0},
+    },
+    # 이하 future / risk 는 평가용 (TCP CARLA 평가 기준). 마스크에는 영향 없음
     "risk": {
         "tau_vis": 0.30,
         "occ_gamma": 1.0,
@@ -357,6 +366,8 @@ class ActorRisk:
 
     speed_mps: Optional[float] = None
     disp_m: Optional[float] = None
+    eval_risk: float = 0.0          # 평가용 위험도 (마스크와 무관). weight 는 마스크 값
+    eval_note: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         d = {k: v for k, v in self.__dict__.items() if k != "pixels"}
@@ -653,58 +664,83 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
         if den < int(g["min_den_rays"]):
             rec.note = "few_valid_rays"; out.append(rec); continue
         rec.occl_ratio = round(float(occ_m.sum() / den), 4)
-        if rec.occl_ratio < float(cfg["risk"]["tau_vis"]):
-            rec.note = "visible"; out.append(rec); continue
+        # ===== GT 마스크: 가려진 actor 는 움직임/경로와 무관하게 전부 칠한다 =====
+        mk = cfg["mask"]
+        if int(occ_m.sum()) > 0 and rec.occl_ratio >= float(mk["occ_min"]):
+            if str(mk.get("value", "binary")).lower() == "occl_ratio":
+                val = float(rec.occl_ratio)
+            else:
+                val = 1.0
+            val *= float(mk.get("class_weight", {}).get(cls, 1.0))
+            rec.weight = round(float(np.clip(val, 0.0, 1.0)), 4)
+        if rec.weight > 0.0:
+            rec.note = "occluded"
+            rec.pixels = _footprint(cw, K, C2W, r, near, depth, off, g, rd)
+        else:
+            rec.note = "visible"
 
-        sp = actor_speed(b)
-        rec.speed_mps = round(sp,3) if sp is not None else None
-        min_sp = float(cfg["future"]["min_actor_speed_mps"])
-        '''
-        if min_sp > 0 and sp is not None and sp < min_sp:
-            rec.note = "static"; out.append(rec); continue
-        '''
-        # --- 미래 조회 ---
-        seq = _track_actor(fut_idx, b.get("id"), bool(cfg["future"]["extrapolate_missing"]))
-
-        # static 은 horizon 변위로 본다.
-        # 사각지대 위험은 '지금 멈춰있더라도 곧 튀어나오는' 형태
-        if min_sp > 0:
-            pts = [np.asarray(p, dtype=float) for p in seq if p is not None]
-            if len(pts) >= 2:
-                # 곡선 주행을 고려해, 실제 이동 거리로 계산
-                p0 = pts[0][:2]
-                rec.disp_m = round(float(max(np.linalg.norm(p[:2] - p0) for p in pts[1:])), 3)
-                is_static = rec.disp_m < min_sp * float(cfg["future"]["horizon_s"]) # 0.3 * 2.0 = 0.6m가 임계
-            else :
-                is_static = sp is not None and sp < min_sp # 미래 못 보면 순간 속도 계산
-            if is_static: rec.note = "static"; out.append(rec);continue
-    
-        rad = actor_radius(b)
-        cf = conflict_time(ego_track, seq, rad, cfg, lon_f)
-        if cf is None:
-            rec.note = "no_conflict"; out.append(rec); continue
-        rec.tau_s = round(cf.tau_s, 3)
-        rec.lat_m = round(cf.lat_m, 3)
-        rec.lon_m = round(cf.lon_m, 3)
-        rec.lat_entry_m = round(cf.lat_entry_m, 3)
-
-        w, w_o, w_t, w_l = risk_weight(rec.occl_ratio, cf.tau_s, cf.lat_m, cls, rad, cfg)
-        rec.w_occ, rec.w_time, rec.w_lat = round(w_o, 4), round(w_t, 4), round(w_l, 4)
-        if w < float(cfg["risk"]["w_min"]):
-            rec.note = "below_w_min"; out.append(rec); continue
-        rec.weight = round(float(w), 4)
-        rec.note = "risk"
-
-        # --- 칠할 픽셀: 위험 actor 만 stride=1 로 재계산해 조밀한 footprint 확보 ---
-        du, dv, dt = rays_obb(cw, K, C2W, r, 1, near)
-        if str(rd["paint"]).lower() == "occluded":
-            dres = depth[dv, du] - dt - off
-            m = dres < -float(g["tol_occ"])
-            if m.sum() >= int(g["min_rays"]):
-                du, dv = du[m], dv[m]
-        rec.pixels = (du, dv)
+        # ===== 평가용 진단 (TCP CARLA 평가 기준) — 마스크에는 영향 없음 =====
+        _eval_risk(rec, b, cls, fut_idx, ego_track, lon_f, cfg)
         out.append(rec)
     return out
+
+
+def _eval_risk(rec: "ActorRisk", b: Dict[str, Any], cls: str,
+               fut_idx, ego_track, lon_f, cfg: Dict[str, Any],
+               conflict_fallback=None) -> None:
+    """가림 + 정지 판정 + 미래 ego corridor 조우 -> rec.eval_risk / rec.eval_note.
+
+    GT 마스크 정의가 아니라, 나중에 TCP 를 CARLA 에서 평가할 때 쓰는 기준값이다.
+    eval_note: visible | static | no_conflict | below_w_min | risk
+    """
+    sp = actor_speed(b)
+    rec.speed_mps = round(sp, 3) if sp is not None else None
+    if rec.occl_ratio is None or rec.occl_ratio < float(cfg["risk"]["tau_vis"]):
+        rec.eval_note = "visible"; return
+
+    min_sp = float(cfg["future"]["min_actor_speed_mps"])
+    seq = _track_actor(fut_idx, b.get("id"), bool(cfg["future"]["extrapolate_missing"]))
+
+    # static 은 horizon 변위로 본다 ('지금 멈춰있더라도 곧 튀어나오는' 물체는 살린다)
+    if min_sp > 0:
+        pts = [np.asarray(p, dtype=float) for p in seq if p is not None]
+        if len(pts) >= 2:
+            p0 = pts[0][:2]
+            rec.disp_m = round(float(max(np.linalg.norm(p[:2] - p0) for p in pts[1:])), 3)
+            is_static = rec.disp_m < min_sp * float(cfg["future"]["horizon_s"])
+        else:
+            is_static = sp is not None and sp < min_sp
+        if is_static:
+            rec.eval_note = "static"; return
+
+    rad = actor_radius(b)
+    cf = conflict_time(ego_track, seq, rad, cfg, lon_f)
+    if cf is None and conflict_fallback is not None:
+        cf = conflict_fallback(ego_track, seq)
+    if cf is None:
+        rec.eval_note = "no_conflict"; return
+    rec.tau_s = round(cf.tau_s, 3)
+    rec.lat_m = round(cf.lat_m, 3)
+    rec.lon_m = round(cf.lon_m, 3)
+    rec.lat_entry_m = round(cf.lat_entry_m, 3)
+
+    w, w_o, w_t, w_l = risk_weight(rec.occl_ratio, cf.tau_s, cf.lat_m, cls, rad, cfg)
+    rec.w_occ, rec.w_time, rec.w_lat = round(w_o, 4), round(w_t, 4), round(w_l, 4)
+    if w < float(cfg["risk"]["w_min"]):
+        rec.eval_note = "below_w_min"; return
+    rec.eval_risk = round(float(w), 4)
+    rec.eval_note = "risk"
+
+
+def _footprint(cw, K, C2W, r, near, depth, off, g, rd):
+    """stride=1 로 OBB 에 맞는 픽셀을 다시 구한다. paint=occluded 면 가려진 픽셀만."""
+    du, dv, dt = rays_obb(cw, K, C2W, r, 1, near)
+    if str(rd["paint"]).lower() == "occluded":
+        dres = depth[dv, du] - dt - off
+        m = dres < -float(g["tol_occ"])
+        if m.sum() >= int(g["min_rays"]):
+            du, dv = du[m], dv[m]
+    return (du, dv)
 
 
 class ClipReader:
@@ -808,7 +844,8 @@ def _synthetic_scene(cfg: Dict[str, Any]):
     cv_ = np.array(annos[0]["bounding_boxes"][2]["world_cord"], float)
     rv = roi(cv_, K, W2C, W, H, 0.1)
     assert rv is not None
-    depth[rv[2]:rv[3] + 1, rv[0]:rv[1] + 1] = 17.6      # 정지 vehicle 앞면 (가림 0)
+    vu, vv_, vt = rays_obb(cv_, K, np.linalg.inv(W2C), rv, 1, 0.1)
+    depth[vv_, vu] = vt                                  # 정지 vehicle 실제 표면 depth (가림 0)
     cw = np.array(annos[0]["bounding_boxes"][1]["world_cord"], float)
     r = roi(cw, K, W2C, W, H, 0.1)
     assert r is not None
@@ -854,9 +891,11 @@ def selftest() -> None:
     w7 = by[7]
     assert w7.occl_ratio is not None and w7.occl_ratio > 0.9, f"walker 가림도 {w7.occl_ratio}"
     assert w7.tau_s is not None and 0.3 < w7.tau_s < 1.8, f"walker tau {w7.tau_s}"
-    assert w7.weight > 0.2, f"walker weight {w7.weight}"
-    assert by[9].weight == 0.0 and by[9].note in ("visible", "static", "no_conflict"), \
-        f"정지·가시 vehicle 이 위험으로 잡힘: {by[9].note}"
+    assert w7.note == "occluded" and w7.weight == 1.0, f"가려진 walker 마스크 {w7.note} {w7.weight}"
+    assert w7.eval_note == "risk" and w7.eval_risk > 0.2, f"walker 평가 위험도 {w7.eval_risk}"
+    assert by[9].weight == 0.0 and by[9].note == "visible", \
+        f"보이는 vehicle 이 칠해짐: {by[9].note}"
+    assert by[9].eval_risk == 0.0
 
     # 4) 마스크 계약
     mask = build_mask(depth.shape[0], depth.shape[1], recs, cfg)
@@ -871,6 +910,7 @@ def selftest() -> None:
 
     # 5) keep_peak: 크기가 달라도 stamp 최대값 == w 인가
     big = [x for x in recs if x.weight > 0]
+    assert len(big) == 1
     assert big and abs(mask.max() - big[0].weight) < 1e-5, \
         f"peak({mask.max():.4f}) != w({big[0].weight})"
 
@@ -879,14 +919,18 @@ def selftest() -> None:
     r2 = frame_records(annos[0], annos, depth, cfg2)
     assert {x.id: x for x in r2}[7].note == "visible", "tol_occ / tau_vis 게이트 미반영"
     assert build_mask(depth.shape[0], depth.shape[1], r2, cfg2).max() == 0.0
+    # horizon 을 줄여 미래 조우가 사라져도 '가려진 물체' 이므로 마스크는 그대로 칠해진다.
+    # 평가용 위험도만 0 이 된다.
     cfg3 = _deep_merge(cfg, {"future": {"horizon_s": 0.3}})
-    m3 = build_mask(depth.shape[0], depth.shape[1],
-                    frame_records(annos[0], annos[:5], depth, cfg3), cfg3)
-    assert m3.max() == 0.0, "horizon_s 가 반영되지 않음"
+    r3 = frame_records(annos[0], annos[:5], depth, cfg3)
+    m3 = build_mask(depth.shape[0], depth.shape[1], r3, cfg3)
+    b3 = {x.id: x for x in r3}
+    assert m3[cv_, cu] > 0.9, "미래 조우가 없다고 가려진 walker 가 빠짐"
+    assert b3[7].eval_risk == 0.0 and b3[7].eval_note == "no_conflict", "horizon_s 가 평가에 미반영"
 
     print("selftest OK — t==z-depth / lat=최소값 규약 / 가림도 / tau / 위험도 / "
-          "마스크 [0,1] float32 / keep_peak / 파라미터 반응성\n"
-          f"  walker  w={w7.weight:.3f}  tau={w7.tau_s:.2f}s  "
+          "마스크(가려진 actor 전부) [0,1] float32 / keep_peak / 평가 위험도 분리\n"
+          f"  walker  mask={w7.weight:.2f} eval_risk={w7.eval_risk:.3f}  tau={w7.tau_s:.2f}s  "
           f"lat={w7.lat_m:+.2f}m (진입시 {w7.lat_entry_m:+.2f}m)  활성픽셀 {frac:.2%}")
 
 
@@ -908,11 +952,12 @@ def _main() -> None:
     offs = load_offsets(cfg["io"]["offsets_json"])
     mask, recs = generate_frame(reader, a.frame, offs)
     risky = [x for x in recs if x.weight > 0]
-    print(f"frame {a.frame}: actor {len(recs)}개 | 위험 {len(risky)}개 | "
+    print(f"frame {a.frame}: actor {len(recs)}개 | 가려짐(마스크) {len(risky)}개 | "
+          f"평가위험 {sum(x.eval_risk > 0 for x in recs)}개 | "
           f"활성픽셀 {float((mask > 0).mean()):.2%} | max {mask.max():.3f}")
     for x in sorted(risky, key=lambda z: -z.weight)[:10]:
         print(f"  id={x.id} {x.cls:<7} d={x.dist_m:6.1f}m occ={x.occl_ratio:.2f} "
-              f"tau={x.tau_s:.2f}s lat={x.lat_m:+.2f}m w={x.weight:.3f}")
+              f"eval={x.eval_note}:{x.eval_risk:.3f}")
     if a.out:
         np.save(a.out, mask)
         print(f"저장: {a.out}")

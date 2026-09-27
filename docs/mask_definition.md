@@ -10,19 +10,20 @@
 
 ## 1. 한 줄 정의
 
-`gt_mask`는 다음 질문에 대한 `[0, 1]` soft target이다.
+`gt_mask`는 다음 질문에 대한 `[0, 1]` 마스크다.
 
-> "지금은 (부분적으로) 가려져 보이지 않지만, 앞으로 H초 안에 내 주행 경로(ego corridor)로 진입하는 물체가, **현재 프레임 화면의 어디에** 있는가."
+> "지금 (일부라도) 가려진 vehicle/walker가 **현재 프레임 화면의 어디에** 있는가."
 
-- **값(risk)**: 픽셀 값이 클수록 위험하다. 더 많이 가려져 있고, 더 빨리, 더 경로 중앙으로 진입하는 actor일수록 값이 크다.
-- **위치(footprint)**: 값은 미래 위치가 아니라 **현재 프레임에서 그 actor가 차지하는 픽셀**에 찍힌다. 즉 "미래에 위험해질 대상이 지금 화면 어디에 있는지"를 나타낸다.
+- **대상**: 가림도 `occl_ratio ≥ mask.occ_min`(기본 0.05, depth/offset 노이즈 바닥)인 모든 actor. **정지·주차 여부, ego 경로 진입 여부, 진입 시각과 무관하게 전부 칠한다.**
+- **값**: `mask.value = binary`(기본)이면 가려진 actor 모두 1.0(동일하게 주의). `occl_ratio`로 바꾸면 가려진 비율을 값으로 쓴다.
+- **위치(footprint)**: 현재 프레임에서 그 actor의 OBB가 차지하는 픽셀.
 - **범위/형식**: `float32`, shape `H x W`, range `[0, 1]`.
 
-정의를 식으로 쓰면, 프레임 `t`의 마스크는 각 actor `a`의 위험도 `w_a`와 현재 프레임 픽셀 footprint `stamp_a`의 전역 최댓값 합성이다.
-
 ```text
-mask(t) = max_a ( w_a · stamp_a )        # 픽셀별 최댓값, 값 ∈ [0, 1]
+mask(t) = max_a ( v_a · stamp_a )   # v_a = 1.0 (가려짐) 또는 occl_ratio, 보이는 actor 는 0
 ```
+
+> **평가 기준과의 분리**: 3절의 위험도 `w_a`(정지 판정, ego corridor 조우, `w_time`, `w_lat`)는 **마스크 정의가 아니다.** 최종적으로 TCP를 CARLA에서 주행시킬 때의 평가 기준이며, 생성기는 이를 actor 레코드의 `eval_risk` / `eval_note`(`visible|static|no_conflict|below_w_min|risk`)로만 기록한다(`--dump-records`). 레코드의 `weight` / `note`(`occluded|visible|...`)가 마스크 값이다.
 
 ---
 
@@ -39,7 +40,9 @@ mask(t) = max_a ( w_a · stamp_a )        # 픽셀별 최댓값, 값 ∈ [0, 1]
 
 ---
 
-## 3. actor별 위험도 `w_a`
+## 3. actor별 위험도 `w_a` — 평가용 (마스크에는 쓰지 않음)
+
+> 이 절의 값은 `eval_risk`로만 기록된다. 아래 "마스크에 기여하지 않는다"는 표현은 구버전 정의 기준이며, 현재는 평가 위험도가 0이 된다는 뜻이다.
 
 각 actor의 위험도는 네 항의 곱이며 `[0, 1]`로 클리핑된다.
 
@@ -102,13 +105,13 @@ actor의 OBB(3D bounding box)를 향해 ROI 픽셀에서 레이를 쏘고, 각 �
 
 ## 4. actor → 픽셀 마스크 합성 (`build_mask`)
 
-위험 actor의 현재 프레임 footprint 픽셀을 다음 순서로 마스크에 찍는다.
+가려진 actor의 현재 프레임 footprint 픽셀을 다음 순서로 마스크에 찍는다.
 
 ```text
 stamp(1픽셀) → dilate(dilate_px) → blur(blur_sigma_px) → keep_peak 정규화 → × w_a → 전역 max 합성
 ```
 
-- **`keep_peak` 정규화**: blur 뒤 stamp의 최댓값으로 나눠 피크를 1로 되돌린다. 나누지 않으면 마스크 값이 `위험도 × 크기`가 되어, 모델이 "작고 먼 물체 = 덜 위험"이라는 잘못된 상관을 학습한다. 나누면 **값 = 위험도**, **면적 = 물체 크기**로 두 축이 분리된다.
+- **`keep_peak` 정규화**: blur 뒤 stamp의 최댓값으로 나눠 피크를 1로 되돌린다(값 = `v_a`). 나누지 않으면 마스크 값이 `위험도 × 크기`가 되어, 모델이 "작고 먼 물체 = 덜 위험"이라는 잘못된 상관을 학습한다. 나누면 **값 = 위험도**, **면적 = 물체 크기**로 두 축이 분리된다.
 - **전역 max 합성**: 여러 actor가 겹치는 픽셀은 합이 아니라 최댓값을 취해 `[0, 1]`을 유지한다.
 
 칠할 픽셀 집합은 `render.paint`로 결정한다(`all`=OBB에 맞은 전 픽셀, `occluded`=가려진 픽셀만).
@@ -176,6 +179,8 @@ mini는 규모가 작아 **보행자(walker) 표본이 극히 적다.** 그 결�
 
 | 키 | 기본값 | 의미 |
 | --- | --- | --- |
+| `mask.occ_min` | 0.05 | 이 가림도 이상이면 마스크에 칠함 (가려진 actor 전부) |
+| `mask.value` | binary | 마스크 값: binary(1.0) / occl_ratio |
 | `geometry.tol_occ` | 0.35 | `res < −tol_occ` → 그 레이는 '가려짐' |
 | `geometry.surf_hi` | 1.2 | `res > surf_hi` → 유리 통과·배경 → 분모에서 제외 |
 | `geometry.min_den_rays` | 15 | `n_occ + n_on` 하한. 미달 시 `occl_ratio` 계산 불가 |

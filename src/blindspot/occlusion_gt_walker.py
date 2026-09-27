@@ -2,6 +2,7 @@
 """occlusion_gt_walker.py — occlusion_gt.py 수정본.
 
 frame_records 의 가림도(occl_ratio) 판정을 **클래스별 예외 규칙**으로 바꾼다.
+마스크 정의(가려진 actor 전부, 평가 위험도는 eval_risk 로 분리)는 원본과 같다.
 원본 src/blindspot/occlusion_gt.py 는 건드리지 않고, 이 모듈이 install() 로
 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회, 위험도, 렌더링, 데이터
 포맷)는 전부 원본을 그대로 쓴다.
@@ -57,11 +58,31 @@ configs/occlusion_mask.yaml 에서 geometry.class_overrides 로 덮어쓸 수 �
        walker:
          surf_hi: 0.5
          torso_window: [0.5, 0.15, 0.60]
+
+──────────────────────────────────────────────────────────────────────────
+추가 변경 — ego 경로 침범(future conflict) 게이트 제거 (모든 클래스 공통)
+──────────────────────────────────────────────────────────────────────────
+원본 frame_records 는 actor 의 미래 궤적이 지평선(horizon_s) 안에서 ego corridor
+(횡 d_lat_m 이내 + 종 제동거리창 이내)에 단 한 번도 들어오지 않으면 conflict_time()
+이 None 을 돌려주고, 그 actor 는 통째로 note="no_conflict" 로 버려진다 — occl_ratio
+가 아무리 높아도 마스크에 전혀 반영되지 않는다.
+
+이 모듈은 conflict_time() 이 None 을 돌려줄 때 unrestricted_conflict() 로 대체한다:
+게이트(횡/종 임계값) 없이 지평선 전체에서 |lat| 이 가장 작아지는 순간을 그대로
+tau/lat 로 쓴다. weight 는 여전히 risk_weight() 의 w_time/w_lat 연속 감쇠를 그대로
+타므로, 정말 멀리서 스쳐가는 actor 는 자연히 낮은 가중치(또는 below_w_min)로 남는다
+— "전부 빨갛게 칠한다" 가 아니라 "이분법적 제외를 없앤다" 는 뜻이다.
+
+원래(게이트 적용 버전)대로 되돌려 A/B 비교하려면 config 에 아래를 추가한다:
+
+   future:
+     require_conflict: true
 """
 from __future__ import annotations
 
 import argparse
 import copy
+import math
 import os
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -149,16 +170,51 @@ def pick_offset(offsets: Dict[str, float], b: Dict[str, Any]) -> float:
     return float(off)
 
 
+def unrestricted_conflict(ego_track: Sequence[Optional[Any]],
+                          actor_xy: Sequence[Optional[np.ndarray]],
+                          fps: float) -> Optional[Any]:
+    """base.conflict_time() 의 '게이트 제거' 버전 — no_conflict 로 버려질 actor 를 구제한다.
+
+    원본은 |lat| <= d_lat_m 이면서 lon 이 제동거리창 안에 드는 시각이 지평선 안에
+    하나도 없으면 None 을 돌려주고, frame_records 는 그 actor 를 완전히 버린다.
+    이 함수는 그 두 임계값을 아예 보지 않고, 지평선 전체에서 |lat| 이 가장 작아지는
+    (=ego 진행선에 가장 가깝게 스치는) 시각을 그대로 tau/lat 로 반환한다.
+
+    '위험한 정도' 는 이 함수가 아니라 호출부의 risk_weight() 가 그 tau/lat 로부터
+    w_time/w_lat 을 연속적으로 계산하며 걸러낸다 — 여기서 무조건 통과시켜도 정말
+    멀리 스쳐가는 actor 는 w_lat≈0 이 되어 사실상 무시된다.
+
+    ego pose 나 actor 위치를 지평선 내내 한 번도 못 얻었을 때만(추적 자체가 없을 때)
+    None 을 돌려준다.
+    """
+    best_k: Optional[int] = None
+    best_abs = float("inf")
+    best_lat = best_lon = 0.0
+    for k, (pose, p) in enumerate(zip(ego_track, actor_xy)):
+        if pose is None or p is None:
+            continue
+        ex, ey, yaw = pose
+        dx, dy = float(p[0]) - ex, float(p[1]) - ey
+        c, s = math.cos(yaw), math.sin(yaw)
+        lon = c * dx + s * dy
+        lat = -s * dx + c * dy
+        if abs(lat) < best_abs:
+            best_k, best_abs, best_lat, best_lon = k, abs(lat), float(lat), float(lon)
+    if best_k is None:
+        return None
+    return base.Conflict(best_k / fps, best_lat, best_lon, best_lat)
+
+
 # ------------------------------------------------------- frame_records ----
 
 def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
                   depth: np.ndarray, cfg: Dict[str, Any],
                   offsets: Optional[Dict[str, float]] = None) -> List[ActorRisk]:
-    """원본 frame_records 의 클래스 예외 버전.
+    """원본 frame_records 의 수정본.
 
-    바뀐 곳은 '가림도 판정' 블록과 그 앞의 진입 게이트뿐이다. 미래 조회 · 위험도 ·
-    칠할 픽셀은 원본 코드를 그대로 따른다. note 문자열도 원본과 같게 유지해
-    기존 통계/리포트가 그대로 동작한다.
+    가림도 판정 블록과 그 앞의 진입 게이트는 클래스 예외(walker 전용)를 탄다.
+    그 아래 미래 조회 결과가 no_conflict 일 때는 클래스와 무관하게
+    unrestricted_conflict() 로 구제한다
     """
     offsets = offsets or {}
     io_, rd = cfg["io"], cfg["render"]
@@ -234,7 +290,7 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
         if den < int(g["min_den_rays"]):
             rec.note = "few_valid_rays"; out.append(rec); continue
         rec.occl_ratio = round(float(occ_m.sum() / den), 4)
-        if rec.occl_ratio < float(cfg["risk"]["tau_vis"]):
+        '''if rec.occl_ratio < float(cfg["risk"]["tau_vis"]):
             rec.note = "visible"; out.append(rec); continue
 
         sp = base.actor_speed(b)
@@ -272,16 +328,32 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
             rec.note = "below_w_min"; out.append(rec); continue
         rec.weight = round(float(w), 4)
         rec.note = "risk"
+'''
+        # ===== GT 마스크: 가려진 actor 는 움직임/경로와 무관하게 전부 칠한다 =====
+        mk = cfg["mask"]
+        if int(occ_m.sum()) > 0 and rec.occl_ratio >= float(mk["occ_min"]):
+            val = float(rec.occl_ratio) if str(mk.get("value", "binary")).lower() == "occl_ratio" else 1.0
+            val *= float(mk.get("class_weight", {}).get(cls, 1.0))
+            rec.weight = round(float(np.clip(val, 0.0, 1.0)), 4)
+        if rec.weight > 0.0:
+            rec.note = "occluded"
+            # ★ 몸통 창은 '판정' 에만 쓴다. footprint 는 OBB 전체여야 사람 전체가 칠해진다.
+            du, dv, dt = base.rays_obb(cw, K, C2W, r, 1, near)
+            if str(rd["paint"]).lower() == "occluded":
+                dres = depth[dv, du] - dt - off
+                m = dres < -tol_occ
+                if m.sum() >= int(g["min_rays"]):
+                    du, dv = du[m], dv[m]
+            rec.pixels = (du, dv)
+        else:
+            rec.note = "visible"
 
-        # --- 칠할 픽셀 ---
-        # ★ 몸통 창은 '판정' 에만 쓴다. footprint 는 OBB 전체여야 사람 전체가 칠해진다.
-        du, dv, dt = base.rays_obb(cw, K, C2W, r, 1, near)
-        if str(rd["paint"]).lower() == "occluded":
-            dres = depth[dv, du] - dt - off
-            m = dres < -tol_occ
-            if m.sum() >= int(g["min_rays"]):
-                du, dv = du[m], dv[m]
-        rec.pixels = (du, dv)
+        # ===== 평가용 진단 (TCP CARLA 평가 기준) — 마스크에는 영향 없음 =====
+        # require_conflict=false 면 ego 경로 게이트를 없앤 unrestricted_conflict 로 구제.
+        fb = None
+        if not bool((cfg.get("future") or {}).get("require_conflict", False)):
+            fb = lambda et, sq: unrestricted_conflict(et, sq, fps)  # noqa: E731
+        base._eval_risk(rec, b, cls, fut_idx, ego_track, lon_f, cfg, conflict_fallback=fb)
         out.append(rec)
     return out
 
@@ -390,8 +462,37 @@ def selftest() -> None:
     assert base.frame_records is ORIG_FRAME_RECORDS, "uninstall() 로 복원되지 않았다"
     install()
 
+    #  ego 경로 침범 게이트 제거
+    #  unrestricted_conflict() 는 게이트 없이도 값을 돌려주지만, 정말 멀리
+    #  떨어진 actor 는 risk_weight() 의 연속 감쇠(w_lat)로 여전히 0 이어야 한다.
+    ego_still2 = [(0.0, 0.0, 0.0)] * 21
+    far_side = [np.array([5.0, 10.0 - 0.01 * k]) for k in range(21)]   # 항상 corridor 밖
+    assert base.conflict_time(ego_still2, far_side, 0.3, cfg, np.full(21, 8.0)) is None, \
+        "테스트 전제 오류: 이 actor 는 원본 규칙으로도 no_conflict 여야 한다"
+    cf_u = unrestricted_conflict(ego_still2, far_side, float(cfg["future"]["fps"]))
+    assert cf_u is not None, "게이트를 없앴는데도 여전히 버려진다"
+    _, _, _, wl_far = base.risk_weight(1.0, cf_u.tau_s, cf_u.lat_m, "walker", 0.3, cfg)
+    assert wl_far == 0.0, f"멀리 떨어진 actor 인데 w_lat={wl_far} (연속 감쇠가 안 먹음)"
+
+    #    frame_records() 레벨: 종방향 창을 극단적으로 좁혀 walker(7) 를 원본 규칙에서
+    #    확실히 no_conflict 로 만든 뒤, 게이트 제거 버전이 그래도 살리는지 확인한다.
+    cfg_noconf = base._deep_merge(cfg, {"future": {
+        "lon_front_mode": "fixed", "lon_front_m": 0.001, "lon_back_m": 0.001}})
+    w7_noconf = {x.id: x for x in frame_records(annos[0], annos, depth, cfg_noconf)}[7]
+    assert w7_noconf.eval_note != "no_conflict", (
+        f"게이트를 없앴는데도 no_conflict 로 버려졌다: {w7_noconf.eval_note}")
+    assert w7_noconf.eval_risk > 0.0, "fallback 이 평가 위험도를 못 살렸다"
+    assert w7_noconf.weight == 1.0, "가려진 walker 는 조우와 무관하게 마스크에 칠해져야 한다"
+
+    #    future.require_conflict: true 로 원래(게이트 有) 동작으로 되돌릴 수 있어야 한다.
+    cfg_strict = base._deep_merge(cfg_noconf, {"future": {"require_conflict": True}})
+    w7_strict = {x.id: x for x in frame_records(annos[0], annos, depth, cfg_strict)}[7]
+    assert w7_strict.eval_note == "no_conflict" and w7_strict.eval_risk == 0.0, (
+        "future.require_conflict: true 로도 원본 동작이 복원되지 않는다")
+    assert w7_strict.weight == 1.0, "평가 게이트가 마스크에 영향을 주면 안 된다"
+
     print("selftest OK — 클래스 예외 분기 / yaml 오버라이드 / 몸통 창 / 차량 무영향 /"
-          " footprint 보존 / 배경 분모 제외 / install()\n"
+          " footprint 보존 / 배경 분모 제외 / install() / ego 경로 게이트 제거(+ 복원 토글)\n"
           f"  walker  occl={by_w[7].occl_ratio:.3f} w={by_w[7].weight:.3f}"
           f"  (배경오염 장면: 원본 {rb.occl_ratio:.3f} -> 수정본 {rw.occl_ratio:.3f})")
 
@@ -414,11 +515,12 @@ def _main() -> None:
     offs = base.load_offsets(cfg["io"]["offsets_json"])
     mask, recs = base.generate_frame(reader, a.frame, offs)
     risky = [x for x in recs if x.weight > 0]
-    print(f"frame {a.frame}: actor {len(recs)}개 | 위험 {len(risky)}개 | "
+    print(f"frame {a.frame}: actor {len(recs)}개 | 가려짐(마스크) {len(risky)}개 | "
+          f"평가위험 {sum(x.eval_risk > 0 for x in recs)}개 | "
           f"활성픽셀 {float((mask > 0).mean()):.2%} | max {mask.max():.3f}")
     for x in sorted(risky, key=lambda z: -z.weight)[:10]:
         print(f"  id={x.id} {x.cls:<7} d={x.dist_m:6.1f}m occ={x.occl_ratio:.2f} "
-              f"tau={x.tau_s:.2f}s lat={x.lat_m:+.2f}m w={x.weight:.3f}")
+              f"eval={x.eval_note}:{x.eval_risk:.3f}")
     if a.out:
         np.save(a.out, mask); print(f"저장: {a.out}")
 

@@ -22,6 +22,21 @@ geometry:
   max_depth_m: 60.0                  # 이보다 먼 actor 는 무시
   min_depth_m: 0.5
 
+# ---------------------------------------------------------------------------
+# GT 마스크 정의: 지금 (일부라도) 가려진 모든 vehicle/walker 를 칠한다.
+# 정지/주차 여부, ego 경로 진입 여부와 무관.
+# ---------------------------------------------------------------------------
+mask:
+  occ_min: 0.05                      # occl_ratio >= occ_min 이면 '가려짐'. depth/offset 노이즈 바닥값
+  value: binary                      # binary(=1.0, 가려진 물체 모두 동일하게 주의) | occl_ratio
+  class_weight:
+    vehicle: 1.0
+    walker: 1.0
+
+# ---------------------------------------------------------------------------
+# 이하 future / risk 는 평가용 (TCP 를 CARLA 에서 주행시킬 때의 평가 기준).
+# record 의 eval_risk / eval_note 에만 기록되고 GT 마스크에는 쓰이지 않는다.
+# ---------------------------------------------------------------------------
 future:
   fps: 10                            # Bench2Drive anno 샘플링 레이트 (Hz)
   horizon_s: 2.0                     # H : 미래 조회 구간 (초)
@@ -51,7 +66,7 @@ future:
   min_actor_speed_mps: 0.3           # 정지 물체(주차 차량) 제외. 0 이면 필터 해제
   extrapolate_missing: true          # 미래 프레임에서 id 소실 시 등속 외삽
 
-risk:
+risk:                                # ※ 평가용 (TCP CARLA 평가 기준). 마스크에는 영향 없음
   tau_vis: 0.30                      # occl_ratio 가 이 값 미만 → 이미 보이는 물체 → 제외
   occ_gamma: 1.0                     # w_occ 지수. >1 이면 강한 가림만 강조
   time_mode: linear                  # linear | exp
