@@ -69,7 +69,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-MARKERS = ("scripts/gen_occlusion_masks.py", "src/blindspot/occlusion_gt.py")
+MARKERS = ("scripts/gen_occlusion_masks.py", "src/blindspot/occlusion_gt_walker.py")
 
 
 def find_repo_root():

@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-MARKERS = ("scripts/gen_occlusion_masks.py", "src/blindspot/occlusion_gt.py")
+MARKERS = ("scripts/gen_occlusion_masks.py", "src/blindspot/occlusion_gt_walker.py")
 
 
 def find_repo_root() -> Path:

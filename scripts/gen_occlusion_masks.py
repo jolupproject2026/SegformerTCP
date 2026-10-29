@@ -22,7 +22,7 @@ scenario_id(str) / timestamp(float32) 이며, 모두 allow_pickle=False 로 읽�
 --------------------------------------
 * split 은 **클립 단위**로 나눈다. 같은 클립의 인접 프레임은 거의 동일하므로
   프레임 단위 랜덤 분할은 val/test 를 낙관적으로 오염시킨다 (temporal leakage).
-* 마스크 = 지금 가려진 모든 vehicle/walker (occlusion_gt.py 참고). 미래 경로 진입
+* 마스크 = 지금 가려진 모든 vehicle/walker (occlusion_gt_walker.py 참고). 미래 경로 진입
   위험도는 평가용으로 records 의 eval_risk 에만 남는다.
 * 가려진 actor 가 하나도 없어 마스크가 전부 0 인 프레임은 '안전한 상황' 샘플이다.
   버리지 않되 전부 넣지도 않는다. --neg-ratio (기본 0.3) 만큼 결정적으로

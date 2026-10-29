@@ -1,6 +1,6 @@
 # configs/occlusion_mask.yaml
 # occlusion GT 마스크의 모든 파라미터. 코드 수정 없이 이 파일만 바꿔 튜닝한다.
-# (src/blindspot/occlusion_gt.py 의 DEFAULTS 와 deep-merge 된다)
+# (src/blindspot/occlusion_gt_walker.py 의 DEFAULTS 와 deep-merge 된다)
 
 io:
   anno_dir: anno                     # {clip}/anno/*.json(.gz)
@@ -72,7 +72,7 @@ risk:                                # ※ 평가용 (TCP CARLA 평가 기준). 
   time_mode: linear                  # linear | exp
   time_tau_s: 1.0                    # exp 모드 감쇠 상수
   # (w_lat_min 은 제거됨. lat 을 '첫 진입' 이 아니라 '조우 구간 최소 |lat|' 으로
-  #  평가하도록 고치면서 필요 없어졌다. 자세한 내용은 occlusion_gt.py 규약 2 참조)
+  #  평가하도록 고치면서 필요 없어졌다. 자세한 내용은 occlusion_gt_walker.py 규약 2 참조)
   w_min: 0.05                        # 이보다 작은 위험도는 0 으로 버림
   class_weight:
     vehicle: 1.0

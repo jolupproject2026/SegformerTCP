@@ -2,7 +2,7 @@
 
 이 문서는 `occlusion_mask_dataset`의 GT(`gt_mask`)가 **무엇을 의미하고 어떻게 계산되는지**를 정의한다. 데이터 파일 포맷·정렬 규약은 `docs/data_format.md`가 담당하며, 이 문서는 그 `gt_mask` 채널의 **값의 정의**만 다룬다.
 
-배치 생성기는 `scripts/gen_occlusion_masks.py`이고, 프레임 단위 계산의 실체는 `src/blindspot/occlusion_gt.py`의 `generate_frame()`이다. `gen_occlusion_masks.py`는 Bench2Drive 클립을 순회하며 프레임마다 `generate_frame()`을 호출하고, 결과 `gt_mask`(+`rgb`, `frame_id` 등)를 `.npz` 학습 샘플로 저장한다(`docs/data_format.md` 2절 규약).
+배치 생성기는 `scripts/gen_occlusion_masks.py`이고, 프레임 단위 계산의 실체는 `src/blindspot/occlusion_gt_walker.py`의 `generate_frame()`이다. `gen_occlusion_masks.py`는 Bench2Drive 클립을 순회하며 프레임마다 `generate_frame()`을 호출하고, 결과 `gt_mask`(+`rgb`, `frame_id` 등)를 `.npz` 학습 샘플로 저장한다(`docs/data_format.md` 2절 규약).
 
 > 파이프라인 상태 요약: 아래 정의와 생성기는 **Bench2Drive-mini**로 end-to-end 검사를 마쳤다. 다만 mini는 보행자(walker) 표본이 극히 적어 표면 오프셋(offset)이 통계적으로 불안정하다. 실제 학습은 base(full) dataset으로 확장하고, **학습 직전 오프셋 재보정**을 거쳐야 한다. 근거와 절차는 6절에 정리했다.
 
@@ -36,7 +36,7 @@ mask(t) = max_a ( v_a · stamp_a )   # v_a = 1.0 (가려짐) 또는 occl_ratio, 
 | 출력 | `gt_mask`(`float32 HxW [0,1]`)를 포함한 `.npz` 샘플 + `manifests/`(jsonl, summary.json) |
 | 파라미터 | `configs/occlusion_mask.yaml`(코드의 `DEFAULTS`와 deep-merge) |
 
-`gen_occlusion_masks.py`는 정의 자체를 바꾸지 않는다. 클립→split 분할(클립 단위, temporal leakage 방지), '안전한 상황'(마스크 전부 0) 프레임의 비율 샘플링(`--neg-ratio`), 클립 끝 horizon 구간 제외(`--keep-tail`), 이어하기/오버레이 같은 **배치 정책**만 담당한다. 마스크 값의 의미는 전적으로 `occlusion_gt.py`에 있다.
+`gen_occlusion_masks.py`는 정의 자체를 바꾸지 않는다. 클립→split 분할(클립 단위, temporal leakage 방지), '안전한 상황'(마스크 전부 0) 프레임의 비율 샘플링(`--neg-ratio`), 클립 끝 horizon 구간 제외(`--keep-tail`), 이어하기/오버레이 같은 **배치 정책**만 담당한다. 마스크 값의 의미는 전적으로 `occlusion_gt_walker.py`에 있다.
 
 ---
 
@@ -203,7 +203,7 @@ mini는 규모가 작아 **보행자(walker) 표본이 극히 적다.** 그 결�
 | 파일 | 역할 |
 | --- | --- |
 | `scripts/gen_occlusion_masks.py` | Bench2Drive 클립 → `.npz` 데이터셋 배치 생성(분할·샘플링 정책) |
-| `src/blindspot/occlusion_gt.py` | 마스크 정의의 실체(`generate_frame`, `frame_records`, `risk_weight`, `build_mask`) |
+| `src/blindspot/occlusion_gt_walker.py` | 마스크 정의의 실체(`generate_frame`, `frame_records`, `risk_weight`, `build_mask`) |
 | `prototype/b2d_occ.py` | 표면 오프셋 보정(audit) 및 가림도 규약의 원형 |
 | `configs/occlusion_mask.yaml` | 모든 파라미터(코드 `DEFAULTS`와 deep-merge) |
 | `offsets.json` | 차종/클래스별 표면 오프셋 |

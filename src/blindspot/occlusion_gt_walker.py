@@ -2,10 +2,10 @@
 """occlusion_gt_walker.py — occlusion_gt.py 수정본.
 
 frame_records 의 가림도(occl_ratio) 판정을 **클래스별 예외 규칙**으로 바꾼다.
-마스크 정의(가려진 actor 전부, 평가 위험도는 eval_risk 로 분리)는 원본과 같다.
-원본 src/blindspot/occlusion_gt.py 는 건드리지 않고, 이 모듈이 install() 로
-occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회, 위험도, 렌더링, 데이터
-포맷)는 전부 원본을 그대로 쓴다.
+마스크 정의(가려진 actor 전부, 평가 위험도는 eval_risk 로 분리)는 기존과 같다.
+
+install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회, 
+위험도, 렌더링, 데이터 포맷)는 전부 기존을 따른다.
 
 ──────────────────────────────────────────────────────────────────────────
 왜 '사람' 을 예외로 두는가
