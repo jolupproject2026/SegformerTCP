@@ -14,7 +14,7 @@
 
 > "지금 (일부라도) 가려진 vehicle/walker가 **현재 프레임 화면의 어디에** 있는가."
 
-- **대상**: 가림도 `occl_ratio ≥ mask.occ_min`(기본 0.05, depth/offset 노이즈 바닥)인 모든 actor. **정지·주차 여부, ego 경로 진입 여부, 진입 시각과 무관하게 전부 칠한다.**
+- **대상**: 화면 안에 있고, 가시거리(`geometry.max_depth_m`; 화창한 날 평지 기준) 이내이며, 가림도 `occl_ratio ≥ mask.occ_min`(기본 0.05, depth/offset 노이즈 바닥)인 모든 actor. **정지·주차 여부, ego 경로 진입 여부, 진입 시각과 무관하게 전부 칠한다.**
 - **값**: `mask.value = binary`(기본)이면 가려진 actor 모두 1.0(동일하게 주의). `occl_ratio`로 바꾸면 가려진 비율을 값으로 쓴다.
 - **위치(footprint)**: 현재 프레임에서 그 actor의 OBB가 차지하는 픽셀.
 - **범위/형식**: `float32`, shape `H x W`, range `[0, 1]`.
@@ -108,7 +108,7 @@ actor의 OBB(3D bounding box)를 향해 ROI 픽셀에서 레이를 쏘고, 각 �
 가려진 actor의 현재 프레임 footprint 픽셀을 다음 순서로 마스크에 찍는다.
 
 ```text
-stamp(1픽셀) → dilate(dilate_px) → blur(blur_sigma_px) → keep_peak 정규화 → × w_a → 전역 max 합성
+stamp(1픽셀) → dilate(dilate_px) → blur(blur_sigma_px) → keep_peak 정규화 → × v_a → 전역 max 합성
 ```
 
 - **`keep_peak` 정규화**: blur 뒤 stamp의 최댓값으로 나눠 피크를 1로 되돌린다(값 = `v_a`). 나누지 않으면 마스크 값이 `위험도 × 크기`가 되어, 모델이 "작고 먼 물체 = 덜 위험"이라는 잘못된 상관을 학습한다. 나누면 **값 = 위험도**, **면적 = 물체 크기**로 두 축이 분리된다.
@@ -185,7 +185,7 @@ mini는 규모가 작아 **보행자(walker) 표본이 극히 적다.** 그 결�
 | `geometry.surf_hi` | 1.2 | `res > surf_hi` → 유리 통과·배경 → 분모에서 제외 |
 | `geometry.min_den_rays` | 15 | `n_occ + n_on` 하한. 미달 시 `occl_ratio` 계산 불가 |
 | `future.horizon_s` | 2.0 | 미래 조회 구간 H(초) |
-| `future.d_lat_m` | 1.8 | 횡방향 게이트 반폭(= ego 반폭 + 여유) |
+| `future.lat_margin_m` | 0.7 | 횡방향 게이트 반폭 `d_lat` = ego 반폭(anno `extent[1]`) + 이 여유 |
 | `future.lon_front_mode` | dynamic | 종방향 판정 거리(제동거리 기반 동적/고정) |
 | `future.min_actor_speed_mps` | 0.3 | horizon 변위 기준 정지 물체 제외 임계 |
 | `risk.tau_vis` | 0.30 | `occl_ratio`가 이 값 미만이면 '이미 보임' → 제외 |

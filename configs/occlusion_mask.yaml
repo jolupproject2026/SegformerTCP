@@ -18,7 +18,7 @@ geometry:
   ray_budget: 6000                   # 박스당 최대 레이 수 (stride 자동 결정)
   min_rays: 20                       # 이보다 적으면 occl_ratio 계산 불가 → 스킵
   min_den_rays: 15                   # (n_occ + n_on) 최소값. 미달 시 occl_ratio = None
-  min_bbox_area_px: 64               # 화면상 ROI 면적 하한 (px). 너무 작은 원거리 객체 제거
+  min_bbox_area_px: 64               # 화면상 ROI 면적 하한 (px). 너무 작은 원거리 객체 제거 (현재 비활성 처리)
   max_depth_m: 60.0                  # 이보다 먼 actor 는 무시
   min_depth_m: 0.5
 
@@ -45,10 +45,10 @@ future:
   #       ego 반폭에서 출발한다.  d_lat = ego_half_width + 여유
   #       여유 0.7 m 가 흡수하는 것: actor 위치·등속외삽 오차, ego 미세 조향,
   #       충돌 직전이 아니라 조금 일찍 잡기 위한 선행 마진.
-  # ego_half_width_m 은 추정하지 말고 anno 의 ego extent[1] 을 그대로 넣을 것.
-  ego_half_width_m: 1.1              # ego 반폭 (전폭 2.2 m 가정)
+  # ego 반폭은 코드가 프레임마다 anno 의 ego extent[1] 에서 읽는다 (ego_half_width()).
+  ego_half_width_m: 1.1              # 폴백 전용: anno 에 ego extent 가 없을 때만 사용
   ego_half_length_m: 2.4             # ego 중심~앞범퍼. anno 의 ego extent[0] 이 있으면 그쪽 우선
-  d_lat_m: 1.8                       # 게이트 반폭 = 1.1 + 0.7. |lat| 이 넘으면 위험 아님
+  lat_margin_m: 0.7                  # 게이트 반폭 d_lat = ego 반폭(anno) + 이 여유. |lat| 이 넘으면 위험 아님
 
   # --- 종방향 ---------------------------------------------------------------
   # dynamic: lon_front = 반길이 + v·t_react + v²/(2·mu·g) + 여유   (프레임당 1회 계산)

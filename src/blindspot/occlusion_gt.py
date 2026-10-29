@@ -80,7 +80,7 @@ DEFAULTS: Dict[str, Any] = {
         "ray_budget": 6000,
         "min_rays": 20,
         "min_den_rays": 15,
-        "min_bbox_area_px": 64,
+        "min_bbox_area_px": 64,           # [비활성] 64px 하한은 frame_records 에서 주석처리됨 (현재 미사용)
         "max_depth_m": 60.0,
         "min_depth_m": 0.5,
     },
@@ -88,9 +88,10 @@ DEFAULTS: Dict[str, Any] = {
         "fps": 10,
         "horizon_s": 2.0,
         # 횡: corridor 는 '도로' 가 아니라 'ego 진행 경로'. 차로 폭이 아니라 ego 반폭에서 출발.
-        "ego_half_width_m": 1.1,          # anno 의 ego extent[1] 로 대체할 것 (측정값)
+        "ego_half_width_m": 1.1,          # 폴백 전용: anno 의 ego extent[1] 이 없을 때만 사용 (ego_half_width())
         "ego_half_length_m": 2.4,         # anno 의 ego extent[0] 이 있으면 그쪽 우선
-        "d_lat_m": 1.8,                   # = ego_half_width + 여유 0.7
+        # "d_lat_m": 1.8,                 # [구버전, 주석처리] 상수 게이트 반폭. 아래 lat_margin_m 으로 대체
+        "lat_margin_m": 0.7,              # 게이트 반폭 d_lat = ego 반폭(anno extent[1]) + 이 여유
         # 종: 제동거리 기반 동적 판정
         "lon_front_mode": "dynamic",      # dynamic | fixed
         "lon_front_m": 8.0,               # fixed 모드 전용
@@ -285,6 +286,17 @@ def ego_half_length(anno: Dict[str, Any], cfg: Dict[str, Any]) -> float:
     return float(cfg["future"]["ego_half_length_m"])
 
 
+def ego_half_width(anno: Dict[str, Any], cfg: Dict[str, Any]) -> float:
+    """ego 반폭. anno 의 ego extent[1] (CARLA extent 는 반크기) 우선, 없으면 config 폴백.
+
+    횡방향 게이트는 d_lat = ego_half_width + lat_margin_m 으로 프레임마다 계산한다.
+    """
+    for b in anno.get("bounding_boxes", []) or []:
+        if b.get("class") == "ego_vehicle" and b.get("extent") and len(b["extent"]) > 1:
+            return float(b["extent"][1])
+    return float(cfg["future"]["ego_half_width_m"])
+
+
 def actor_radius(box: Dict[str, Any]) -> float:
     """게이트 폭에 가산할 actor 등방 반경 근사."""
     ex = box.get("extent")
@@ -436,7 +448,8 @@ def lon_front_seq(ego_track: Sequence[Optional[Tuple[float, float, float]]],
 def conflict_time(ego_track: Sequence[Optional[Tuple[float, float, float]]],
                   actor_xy: Sequence[Optional[np.ndarray]],
                   radius: float, cfg: Dict[str, Any],
-                  lon_front: Optional[np.ndarray] = None) -> Optional[Conflict]:
+                  lon_front: Optional[np.ndarray] = None,
+                  ego_hw: Optional[float] = None) -> Optional[Conflict]:
     """미래 구간에서 actor 가 ego corridor 안에 있는 시각들을 훑어 Conflict 를 만든다.
 
     같은 시각 k 의 ego pose 기준으로 actor 를 종/횡 분해한다 (공간-시간 동시 판정).
@@ -450,7 +463,11 @@ def conflict_time(ego_track: Sequence[Optional[Tuple[float, float, float]]],
     """
     fut = cfg["future"]
     fps = float(fut["fps"])
-    d_lat = float(fut["d_lat_m"]) + (radius if fut["use_actor_extent"] else 0.0)
+    # [구버전, 주석처리] 상수 d_lat_m 사용
+    # d_lat = float(fut["d_lat_m"]) + (radius if fut["use_actor_extent"] else 0.0)
+    # 신규: d_lat = ego 반폭 + 여유 (+ actor 반경). ego 반폭은 anno 실측값(ego_hw), 없으면 config 폴백
+    hw = float(fut["ego_half_width_m"]) if ego_hw is None else float(ego_hw)
+    d_lat = hw + float(fut["lat_margin_m"]) + (radius if fut["use_actor_extent"] else 0.0)
     lon_b = float(fut["lon_back_m"])
     if lon_front is None:
         lon_front = np.full(len(ego_track), float(fut["lon_front_m"]))
@@ -478,7 +495,8 @@ def conflict_time(ego_track: Sequence[Optional[Tuple[float, float, float]]],
 
 
 def risk_weight(occl_ratio: float, tau_s: float, lat_m: float, cls: str,
-                radius: float, cfg: Dict[str, Any]) -> Tuple[float, float, float, float]:
+                radius: float, cfg: Dict[str, Any],
+                ego_hw: Optional[float] = None) -> Tuple[float, float, float, float]:
     """(w, w_occ, w_time, w_lat). 세 항의 곱 -> [0,1].
 
     w_lat 은 코어 안에서 1.0, 게이트 경계에서 0.0 으로 선형 감쇠한다. 바닥값을 두지
@@ -498,8 +516,12 @@ def risk_weight(occl_ratio: float, tau_s: float, lat_m: float, cls: str,
         w_time = float(np.clip(1.0 - max(tau_s, 0.0) / max(H, 1e-6), 0.0, 1.0))
 
     r_add = radius if fut["use_actor_extent"] else 0.0
-    core = float(fut["ego_half_width_m"]) + r_add
-    outer = float(fut["d_lat_m"]) + r_add
+    # [구버전, 주석처리]
+    # core = float(fut["ego_half_width_m"]) + r_add
+    # outer = float(fut["d_lat_m"]) + r_add
+    hw = float(fut["ego_half_width_m"]) if ego_hw is None else float(ego_hw)
+    core = hw + r_add
+    outer = hw + float(fut["lat_margin_m"]) + r_add
     a = abs(lat_m)
     if a <= core:
         w_lat = 1.0
@@ -557,7 +579,7 @@ def _dilate(a: np.ndarray, r: int) -> np.ndarray:
 
 def build_mask(H: int, W: int, records: Sequence[ActorRisk],
                cfg: Dict[str, Any]) -> np.ndarray:
-    """위험도 가중치가 붙은 actor 들을 화면에 스탬핑 -> float32 [0,1] (H, W).
+    """마스크 값이 붙은 actor 들을 화면에 스탬핑 -> float32 [0,1] (H, W).
 
     stamp -> dilate -> blur -> (peak 로 나눔) -> x w -> 전역 max 합성.
     keep_peak 로 나누는 이유: blur 감쇠율이 물체 크기에 의존하므로, 나누지 않으면
@@ -620,6 +642,7 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
     ego_track = [ego_pose(a) for a in fut]
     fut_idx = future_index(fut)
     lon_f = lon_front_seq(ego_track, cfg, ego_half_length(anno, cfg))   # 프레임당 1회
+    ego_hw = ego_half_width(anno, cfg)                                  # 프레임당 1회 (anno 실측)
 
     out: List[ActorRisk] = []
     for b in anno.get("bounding_boxes", []) or []:
@@ -637,8 +660,10 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
             rec.note = "out_of_view"; out.append(rec); continue
         area = (r[1] - r[0] + 1) * (r[3] - r[2] + 1)
         rec.area_px, rec.box, rec.truncated = int(area), (r[0], r[2], r[1], r[3]), r[4]
-        if area < int(g["min_bbox_area_px"]):
-            rec.note = "too_small"; out.append(rec); continue
+        # [비활성] ROI 면적 64px 하한 (too_small). 마스크 정의: 화면 안 + 가시거리 이내 + 가려진 actor.
+        # 극소 ROI 는 아래 min_rays / min_den_rays 로 자연히 걸러진다.
+        # if area < int(g["min_bbox_area_px"]):
+        #     rec.note = "too_small"; out.append(rec); continue
 
         stride = max(1, int(np.ceil(np.sqrt(area / float(g["ray_budget"])))))
         uu, vv, t = rays_obb(cw, K, C2W, r, stride, near)
@@ -680,14 +705,14 @@ def frame_records(anno: Dict[str, Any], future_annos: Sequence[Dict[str, Any]],
             rec.note = "visible"
 
         # ===== 평가용 진단 (TCP CARLA 평가 기준) — 마스크에는 영향 없음 =====
-        _eval_risk(rec, b, cls, fut_idx, ego_track, lon_f, cfg)
+        _eval_risk(rec, b, cls, fut_idx, ego_track, lon_f, cfg, ego_hw=ego_hw)
         out.append(rec)
     return out
 
 
 def _eval_risk(rec: "ActorRisk", b: Dict[str, Any], cls: str,
                fut_idx, ego_track, lon_f, cfg: Dict[str, Any],
-               conflict_fallback=None) -> None:
+               conflict_fallback=None, ego_hw: Optional[float] = None) -> None:
     """가림 + 정지 판정 + 미래 ego corridor 조우 -> rec.eval_risk / rec.eval_note.
 
     GT 마스크 정의가 아니라, 나중에 TCP 를 CARLA 에서 평가할 때 쓰는 기준값이다.
@@ -714,7 +739,7 @@ def _eval_risk(rec: "ActorRisk", b: Dict[str, Any], cls: str,
             rec.eval_note = "static"; return
 
     rad = actor_radius(b)
-    cf = conflict_time(ego_track, seq, rad, cfg, lon_f)
+    cf = conflict_time(ego_track, seq, rad, cfg, lon_f, ego_hw=ego_hw)
     if cf is None and conflict_fallback is not None:
         cf = conflict_fallback(ego_track, seq)
     if cf is None:
@@ -724,7 +749,8 @@ def _eval_risk(rec: "ActorRisk", b: Dict[str, Any], cls: str,
     rec.lon_m = round(cf.lon_m, 3)
     rec.lat_entry_m = round(cf.lat_entry_m, 3)
 
-    w, w_o, w_t, w_l = risk_weight(rec.occl_ratio, cf.tau_s, cf.lat_m, cls, rad, cfg)
+    w, w_o, w_t, w_l = risk_weight(rec.occl_ratio, cf.tau_s, cf.lat_m, cls, rad, cfg,
+                                   ego_hw=ego_hw)
     rec.w_occ, rec.w_time, rec.w_lat = round(w_o, 4), round(w_t, 4), round(w_l, 4)
     if w < float(cfg["risk"]["w_min"]):
         rec.eval_note = "below_w_min"; return

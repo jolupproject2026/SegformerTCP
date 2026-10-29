@@ -281,7 +281,7 @@ def main(argv=None) -> int:
     print(f"[offs] {_resolve(off_path) if off_path else '(없음)'}  키 {len(offsets)}개  "
           f"_class:walker={offsets.get('_class:walker')}  _default={offsets.get('_default')}")
     print(f"[gate] tau_vis={cfg['risk']['tau_vis']} w_min={cfg['risk']['w_min']} "
-          f"min_actor_speed={cfg['future']['min_actor_speed_mps']} d_lat={cfg['future']['d_lat_m']}")
+          f"min_actor_speed={cfg['future']['min_actor_speed_mps']} d_lat=ego_hw+{cfg['future']['lat_margin_m']}")
     print(f"[walk] {walker.CLASS_GEOM_DEFAULTS['walker']}")
     print(f"[io  ] classes={cfg['io']['classes']} anno={cfg['io']['anno_dir']} "
           f"depth={cfg['io']['depth_dir']}\n")
