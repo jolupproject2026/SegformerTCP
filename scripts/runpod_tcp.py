@@ -23,7 +23,8 @@ def build_commands(stage, root, config, channels=4, device="cuda"):
     smoke_masks = root / "data/smoke_masks"
     clips = root / "data/clips"
     if stage == "preflight":
-        return [cmd("preflight_tcp_runpod.py", "--root", root, "--device", device)]
+        return [cmd("preflight_tcp_runpod.py", "--root", root, "--device", device,
+                    "--channels", channels)]
     cache = lambda idx, out: cmd("cache_tcp_masks.py", "--index", idx, "--clips-root", clips,
                                 "--checkpoint", root / "models/segformer_best_model.pt", "--out-dir", out, "--device", device)
     if stage == "cache":

@@ -1,0 +1,19 @@
+# Install torch==2.6.0 and torchvision==0.21.0 from the CUDA 12.4 wheel index first.
+# Bench2Drive 0.0.3's historical numpy/OpenCV pins target older Python versions;
+# this uses the Python 3.10/CARLA 0.9.15 environment previously used here.
+-r requirements-carla-profile.txt
+scipy>=1.10,<2
+dictor
+requests
+pygame
+tabulate
+pexpect
+transforms3d
+py-trees==0.8.3
+networkx>=2.8,<3
+Shapely>=1.8,<2
+xmlschema>=1,<2
+ephem
+six
+simple-watchdog-timer
+setuptools<81
