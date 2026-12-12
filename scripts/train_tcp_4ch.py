@@ -146,6 +146,7 @@ def main():
                  "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
                  "scaler_state_dict": scaler.state_dict(), "best_val_loss": best, "train": train, "val": val}
         save_checkpoint(args.out_dir / "last.pt", state)
+        save_checkpoint(args.out_dir / f"epoch{epoch + 1}.pt", state)
         if improved:
             save_checkpoint(args.out_dir / "best.pt", state)
         row = {"epoch": epoch + 1, "train": train, "val": val, "best_val_loss": best}

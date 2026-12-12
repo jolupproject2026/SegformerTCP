@@ -7,7 +7,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Tuple
 
 import numpy as np
 import torch
@@ -21,39 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.datasets.occlusion_dataset import OcclusionDataset  # noqa: E402
 from src.utils.profiler import CSVLogger, ProfileBlock  # noqa: E402
-
-
-class DummyOcclusionCNN(nn.Module):
-    """Small segmentation model that returns logits [B, 1, H, W]."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Conv2d(3, 16, kernel_size=3, padding=1),
-            nn.BatchNorm2d(16),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(16, 32, kernel_size=3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(32, 16, kernel_size=3, padding=1),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(16, 1, kernel_size=1),
-        )
-
-    def forward(self, pixel_values: Tensor) -> Tensor:
-        return self.net(pixel_values)
-
-
-def create_model(model_name: str) -> nn.Module:
-    """Create a segmentation model for occlusion-mask inference."""
-    if model_name == "dummy":
-        return DummyOcclusionCNN()
-
-    # TODO: Keep this branch aligned with train_segformer_occlusion.py when the
-    # real HuggingFace SegFormer backend is added in env-train.
-    raise NotImplementedError(
-        f"Unsupported model '{model_name}'. Only dummy checkpoints are supported now."
-    )
+from src.blindspot.segformer_risk import load_checkpoint, model_from_checkpoint  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -97,6 +65,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Also save RGB/pred-mask/overlay panels for visual inspection.",
     )
+    parser.add_argument("--max-samples", type=int, default=0, help="0 means all; positive values limit smoke tests.")
     return parser.parse_args()
 
 
@@ -110,37 +79,11 @@ def resolve_device(device_arg: str) -> torch.device:
     return device
 
 
-def load_checkpoint(path: Path, device: torch.device) -> Dict[str, Any]:
-    if not path.exists():
-        raise FileNotFoundError(f"Checkpoint does not exist: {path}")
-
-    checkpoint = torch.load(path, map_location=device)
-    if not isinstance(checkpoint, dict):
-        raise TypeError(f"Checkpoint must be a dict, got {type(checkpoint).__name__}")
-    return checkpoint
-
-
-def infer_model_name(checkpoint: Dict[str, Any]) -> str:
-    if isinstance(checkpoint.get("model"), str):
-        return checkpoint["model"]
-
-    config = checkpoint.get("config")
-    if isinstance(config, dict) and isinstance(config.get("model"), str):
-        return config["model"]
-
-    return "dummy"
-
-
 def load_model(checkpoint_path: Path, device: torch.device) -> Tuple[nn.Module, str]:
-    checkpoint = load_checkpoint(checkpoint_path, device)
-    model_name = infer_model_name(checkpoint)
-    model = create_model(model_name).to(device)
-
-    state_dict = checkpoint.get("model_state_dict")
-    if state_dict is None:
-        state_dict = checkpoint
-
-    model.load_state_dict(state_dict)
+    # Architecture, preprocessing and weights all come from the checkpoint.
+    # No Hugging Face download is needed for inference.
+    model, model_name = model_from_checkpoint(load_checkpoint(checkpoint_path))
+    model.to(device)
     model.eval()
     return model, model_name
 
@@ -168,6 +111,8 @@ def save_prediction(
 ) -> Path:
     base_name = safe_filename(frame_id) if frame_id else safe_filename(Path(sample_path).stem)
     out_path = out_dir / f"{base_name}.npy"
+    if out_path.exists():
+        raise FileExistsError(f"Prediction already exists (duplicate ID or reused out-dir): {out_path}")
     np.save(out_path, pred_mask.astype(np.float32))
     return out_path
 
@@ -211,17 +156,23 @@ def save_overlay(
 
 def main() -> int:
     args = parse_args()
+    if args.max_samples < 0:
+        raise ValueError("--max-samples must be >= 0.")
     device = resolve_device(args.device)
     model, model_name = load_model(args.checkpoint, device)
 
-    dataset = OcclusionDataset(data_root=args.data_root, split=args.split)
+    # Ground truth is not required or loaded during prediction.
+    dataset = OcclusionDataset(data_root=args.data_root, split=args.split, require_mask=False)
+    if args.max_samples:
+        dataset.paths = dataset.paths[:args.max_samples]
     loader = make_loader(dataset)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     overlay_dir = args.out_dir / "overlays"
     if args.save_overlay:
         overlay_dir.mkdir(parents=True, exist_ok=True)
 
-    latency_logger = CSVLogger(Path("outputs/inference_latency.csv"))
+    latency_path = args.out_dir / "inference_latency.csv"
+    latency_logger = CSVLogger(latency_path)
 
     saved = 0
     with torch.no_grad():
@@ -249,7 +200,7 @@ def main() -> int:
     print(f"model: {model_name}")
     print(f"device: {device}")
     print(f"saved {saved} predicted mask(s) to: {args.out_dir}")
-    print("latency csv appended to: outputs/inference_latency.csv")
+    print(f"latency csv appended to: {latency_path}")
     if args.save_overlay:
         print(f"overlay image(s) saved to: {overlay_dir}")
     return 0

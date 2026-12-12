@@ -1,0 +1,23 @@
+{
+ "_default": 0.30693704220528417,
+ "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/Charger/SM_ChargerParked.SM_ChargerParked": 0.9011031276622239,
+ "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/FordCrown/SM_FordCrown_parked.SM_FordCrown_parked": 0.4164540374707357,
+ "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/Lincoln/SM_LincolnParked.SM_LincolnParked": 0.4289292790207484,
+ "/Game/Carla/Static/Car/4Wheeled/ParkedVehicles/MercedesCCC/SM_MercedesCCC_Parked.SM_MercedesCCC_Parked": 0.29651473969699005,
+ "vehicle.audi.tt": 0.264638348670605,
+ "vehicle.carlamotors.firetruck": 0.2604139643661565,
+ "vehicle.chevrolet.impala": 0.427422362409291,
+ "vehicle.diamondback.century": 0.29855316698797996,
+ "vehicle.dodge.charger_2020": 0.25429568576390693,
+ "vehicle.dodge.charger_police_2020": -0.0013617987841567647,
+ "vehicle.ford.ambulance": 0.3635476068767072,
+ "vehicle.ford.mustang": 0.2749169612642328,
+ "vehicle.lincoln.mkz_2017": 0.44665698056878966,
+ "vehicle.lincoln.mkz_2020": 0.23032240825499617,
+ "vehicle.mercedes.coupe_2020": 0.282701798841682,
+ "vehicle.mini.cooper_s_2021": 0.25365644521330566,
+ "vehicle.nissan.patrol_2021": 0.28036064381632286,
+ "walker.pedestrian.0007": 0.09718312170192589,
+ "_class:vehicle": 0.3070672739768542,
+ "_class:walker": 0.09718312170192589
+}

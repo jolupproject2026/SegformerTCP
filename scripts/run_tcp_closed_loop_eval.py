@@ -17,7 +17,6 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TCP_SHA256 = "e6573ff1f8ea910b9a53eddfb68f69cac469bf5bfa253a516578f6126110b4fe"
-SEGFORMER_SHA256 = "23c790ffb73145a04e6858e473d4ca5a32d8bad6fe8fa2ab54a1ab9e453e026f"
 TCP_ZOO_COMMIT = "8a08b07883f10b7d83f6bf5dd475bda91a91c50a"
 VARIANTS = ("public", "rgb3", "rgb4")
 
@@ -160,12 +159,12 @@ def main() -> None:
             checkpoints[variant] = required_file(path, f"{variant.upper()} checkpoint")
             details[variant] = checkpoint_details(checkpoints[variant], channels)
     segformer = None
+    segformer_sha256 = None
     if "rgb4" in args.variants:
         if args.segformer_checkpoint is None:
             parser.error("--segformer-checkpoint is required for rgb4")
         segformer = required_file(args.segformer_checkpoint, "SegFormer checkpoint")
-        if file_sha256(segformer) != SEGFORMER_SHA256:
-            raise ValueError("SegFormer checkpoint SHA-256 mismatch")
+        segformer_sha256 = file_sha256(segformer)
     if ("rgb3" in details and "rgb4" in details
             and details["rgb3"]["index_sha256"] != details["rgb4"]["index_sha256"]):
         raise ValueError("RGB3 and RGB4 were trained on different route indexes")
@@ -192,7 +191,7 @@ def main() -> None:
         "public_checkpoint_sha256": TCP_SHA256,
     }
     if segformer is not None:
-        base_info["segformer_checkpoint_sha256"] = SEGFORMER_SHA256
+        base_info["segformer_checkpoint_sha256"] = segformer_sha256
     for variant, checkpoint in checkpoints.items():
         base_info[variant] = {**details[variant], "checkpoint_sha256": file_sha256(checkpoint)}
     (out_root / "experiment.json").write_text(json.dumps(base_info, indent=2), encoding="utf-8")
@@ -224,6 +223,7 @@ def main() -> None:
         if variant == "rgb4":
             assert segformer is not None
             config["segformer_checkpoint"] = str(segformer)
+            config["segformer_checkpoint_sha256"] = segformer_sha256
         config_path = run_dir / "agent_config.json"
         config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         env["SAVE_PATH"] = str(agent_logs)

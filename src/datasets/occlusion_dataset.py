@@ -10,6 +10,7 @@ import numpy as np
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
+from torch.nn import functional as F
 
 
 class OcclusionDataset(Dataset):
@@ -25,7 +26,7 @@ class OcclusionDataset(Dataset):
 
     Each npz file must contain:
     - rgb: H x W x 3, uint8 or floating dtype
-    - gt_mask: H x W, float-convertible, range clipped to [0, 1]
+    - gt_mask: H x W, float-convertible, range [0, 1] (soft targets preserved)
     - frame_id: optional string-like value
     """
 
@@ -33,9 +34,13 @@ class OcclusionDataset(Dataset):
         self,
         data_root: Union[str, Path] = "occlusion_mask_dataset",
         split: str = "train",
+        image_size: tuple[int, int] | None = None,
+        require_mask: bool = True,
     ) -> None:
         self.data_root = Path(data_root)
         self.split = split
+        self.image_size = image_size
+        self.require_mask = require_mask
         self.split_dir = self.data_root / split
 
         if not self.split_dir.exists():
@@ -58,35 +63,43 @@ class OcclusionDataset(Dataset):
 
         try:
             with np.load(path, allow_pickle=False) as sample:
-                missing_keys = [key for key in ("rgb", "gt_mask") if key not in sample]
+                required = ("rgb", "gt_mask") if self.require_mask else ("rgb",)
+                missing_keys = [key for key in required if key not in sample]
                 if missing_keys:
                     raise KeyError(
                         "missing required key(s): " + ", ".join(missing_keys)
                     )
 
                 rgb = sample["rgb"]
-                gt_mask = sample["gt_mask"]
+                gt_mask = sample["gt_mask"] if self.require_mask else None
                 frame_id = self._read_frame_id(sample)
         except Exception as exc:
             raise RuntimeError(f"Failed to load npz sample '{path}': {exc}") from exc
 
         pixel_values = self._prepare_rgb(rgb, path)
-        labels = self._prepare_mask(gt_mask, path)
+        labels = self._prepare_mask(gt_mask, path) if gt_mask is not None else None
 
-        if pixel_values.shape[1:] != labels.shape[1:]:
+        if labels is not None and pixel_values.shape[1:] != labels.shape[1:]:
             raise ValueError(
                 f"RGB/mask spatial shape mismatch in '{path}': "
                 f"pixel_values={tuple(pixel_values.shape)}, labels={tuple(labels.shape)}"
             )
 
-        # TODO: Add shared RGB/mask resize and spatial preprocessing in
-        # src/common/preprocess.py so both arrays receive identical transforms.
-        return {
+        if self.image_size is not None:
+            pixel_values = F.interpolate(pixel_values[None], size=self.image_size, mode="bilinear",
+                                         align_corners=False, antialias=True)[0].clamp_(0, 1)
+            if labels is not None:
+                # Continuous risk values, not integer semantic class IDs.
+                labels = F.interpolate(labels[None], size=self.image_size, mode="bilinear",
+                                       align_corners=False, antialias=True)[0].clamp_(0, 1)
+        result = {
             "pixel_values": pixel_values,
-            "labels": labels,
             "frame_id": frame_id,
             "path": str(path),
         }
+        if labels is not None:
+            result["labels"] = labels
+        return result
 
     @staticmethod
     def _read_frame_id(sample: np.lib.npyio.NpzFile) -> str:
@@ -114,7 +127,7 @@ class OcclusionDataset(Dataset):
         if rgb.dtype == np.uint8:
             rgb_float = rgb.astype(np.float32) / 255.0
         elif np.issubdtype(rgb.dtype, np.floating):
-            rgb_float = np.clip(rgb.astype(np.float32), 0.0, 1.0)
+            rgb_float = rgb.astype(np.float32)
         else:
             raise TypeError(
                 f"rgb must be uint8 or floating dtype in '{path}', got {rgb.dtype}"
@@ -122,6 +135,8 @@ class OcclusionDataset(Dataset):
 
         if not np.isfinite(rgb_float).all():
             raise ValueError(f"rgb contains NaN or Inf in '{path}'")
+        if rgb_float.size == 0 or rgb_float.min() < 0 or rgb_float.max() > 1:
+            raise ValueError(f"Floating RGB must be in [0, 1] in '{path}'; use uint8 for [0, 255].")
 
         return torch.from_numpy(np.ascontiguousarray(rgb_float.transpose(2, 0, 1)))
 
@@ -142,7 +157,8 @@ class OcclusionDataset(Dataset):
         if not np.isfinite(mask_float).all():
             raise ValueError(f"gt_mask contains NaN or Inf in '{path}'")
 
-        mask_float = np.clip(mask_float, 0.0, 1.0)
+        if mask_float.size == 0 or mask_float.min() < 0 or mask_float.max() > 1:
+            raise ValueError(f"gt_mask must be nonempty with values in [0, 1] in '{path}'")
         mask_float = mask_float[None, :, :]
         return torch.from_numpy(np.ascontiguousarray(mask_float))
 

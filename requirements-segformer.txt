@@ -1,0 +1,6 @@
+# Training/inference environment; CARLA is not required.
+torch>=2.6,<3
+transformers>=4.57,<5
+numpy>=1.24
+Pillow>=10
+tqdm>=4.66

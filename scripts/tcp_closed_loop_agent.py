@@ -84,7 +84,8 @@ class TCPClosedLoopAgent(TCPAgent):
 
         if variant == "rgb4":
             segformer_path = Path(config["segformer_checkpoint"]).resolve()
-            if _sha256(segformer_path) != SEGFORMER_SHA256:
+            expected_segformer_sha256 = config.get("segformer_checkpoint_sha256", SEGFORMER_SHA256)
+            if _sha256(segformer_path) != expected_segformer_sha256:
                 raise ValueError("SegFormer checkpoint SHA-256 mismatch")
             self.segformer, name = model_from_checkpoint(load_checkpoint(segformer_path))
             if name != "segformer":

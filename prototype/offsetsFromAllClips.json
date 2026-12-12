@@ -1,0 +1,15 @@
+{
+ "_default": 0.28036064381632286,
+ "vehicle.audi.tt": 0.24766210287948276,
+ "vehicle.carlamotors.firetruck": 0.2604139643661565,
+ "vehicle.chevrolet.impala": 0.397926396299618,
+ "vehicle.diamondback.century": 0.29855316698797996,
+ "vehicle.dodge.charger_2020": 0.24811220841201198,
+ "vehicle.dodge.charger_police_2020": 0.2546689872518678,
+ "vehicle.ford.mustang": 0.2992700843813756,
+ "vehicle.lincoln.mkz_2017": 0.4517751394498264,
+ "vehicle.lincoln.mkz_2020": 0.2239070660205158,
+ "vehicle.mercedes.coupe_2020": 0.27323749679007125,
+ "vehicle.mini.cooper_s_2021": 0.2521823858167269,
+ "vehicle.nissan.patrol_2021": 0.2751926871240844
+}
