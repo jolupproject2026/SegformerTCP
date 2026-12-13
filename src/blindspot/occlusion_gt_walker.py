@@ -4,11 +4,7 @@
 frame_records 의 가림도(occl_ratio) 판정을 **클래스별 예외 규칙**으로 바꾼다.
 마스크 정의(가려진 actor 전부, 평가 위험도는 eval_risk 로 분리)는 기존과 같다.
 
-<<<<<<< HEAD
-install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회, 
-=======
 install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회,
->>>>>>> origin/final
 위험도, 렌더링, 데이터 포맷)는 전부 기존을 따른다.
 
 ──────────────────────────────────────────────────────────────────────────
@@ -47,13 +43,12 @@ install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조�
   D. 진입 게이트 완화 : min_bbox_area_px 24 / min_rays 10 / min_den_rays 8,
      대신 max_depth_m 40 으로 신뢰 못 할 원거리 보행자는 잘라낸다.
 
-offset 자체(offsets.json)는 prototype/b2d_occ_walker.py 의 audit 이 만든다.
+offset 자체(offsets.json)는 GT/b2d_occ.py 의 audit 이 만든다.
 폴백 순서는 원본과 동일: type_id -> _class:{class} -> _default -> 0.0.
 
 사용
 ----
    python -m src.blindspot.occlusion_gt_walker --selftest
-   python scripts/gen_occlusion_masks_walker.py --data-root <B2D_ROOT> ...
 
 configs/occlusion_mask.yaml 에서 geometry.class_overrides 로 덮어쓸 수 있다:
 
@@ -195,11 +190,7 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
         user = yaml.safe_load(f) or {}
     return _deep_merge(DEFAULTS, user)
 
-<<<<<<< HEAD
-# 클래스별 geometry 예외 
-=======
 # 클래스별 geometry 예외
->>>>>>> origin/final
 
 CLASS_GEOM_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "walker": {
@@ -600,11 +591,7 @@ def unrestricted_conflict(ego_track: Sequence[Optional[Any]],
         lon_b = float(fut["lon_back_m"])
         if lon_front is None:
             lon_front = np.full(len(ego_track), float(fut["lon_front_m"]))
-<<<<<<< HEAD
-    
-=======
 
->>>>>>> origin/final
         tau: Optional[float] = None
         lat_entry = 0.0
         best_lat, best_lon, = 0.0, 0.0

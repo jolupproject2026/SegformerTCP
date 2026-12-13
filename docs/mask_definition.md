@@ -135,7 +135,7 @@ actor마다 오프셋을 고르는 폴백 순서는 다음과 같다.
 
 ### 5.2 보정(calibration) 방법
 
-오프셋은 `prototype/b2d_occ.py`의 **audit** 모드가 산출한다.
+오프셋은 [`GT/b2d_occ.py`](../GT/b2d_occ.py)의 **audit** 모드가 산출한다.
 
 - 가림이 거의 없는 깨끗한 박스만 사용한다(잔차 하한을 넘는 픽셀 비율이 높은 박스는 보정 오염으로 제외).
 - 표면 클러스터(core) 잔차의 **중앙값**을 오프셋으로 삼는다.
@@ -158,14 +158,14 @@ mini는 규모가 작아 **보행자(walker) 표본이 극히 적다.** 그 결�
 
 - 프레임 레코드 표본에서 actor 클래스 분포가 **vehicle ≈ 2,965 : walker ≈ 2**로, 보행자가 사실상 없다.
 - 현재 `offsets.json`에는 보행자 항목이 단 하나(`walker.pedestrian.0007`)뿐이고, 클래스 폴백 `_class:walker` 값이 그 단일 차종 값과 **완전히 동일**하다. 즉 모든 보행자가 사실상 **하나의 표본에서 나온 오프셋**을 공유한다.
-- 반면 앞선 다중 클립 산출물(`prototype/offsetsFromAllClips.json`)에는 `walker` 항목이 **아예 없다.** 포함 클립이 조금만 달라져도 보행자 오프셋이 존재↔소멸을 오간다는 뜻으로, 통계적 불안정을 직접 보여준다.
+- 반면 앞선 다중 클립 산출물([`offsetsFromAllClips.json`](../_truncated/gt/artifacts/offsetsFromAllClips.json))에는 `walker` 항목이 **아예 없다.** 포함 클립이 조금만 달라져도 보행자 오프셋이 존재↔소멸을 오간다는 뜻으로, 통계적 불안정을 직접 보여준다.
 
 보정 단계는 "가림이 거의 없는 깨끗한 박스"만 쓰고 보행자는 얇고 작아 자주 걸러지므로, 원 actor 수보다도 **유효 보정 표본이 더 줄어든다.** 게다가 보행자는 blind-spot 위험의 핵심 케이스(`DynamicObjectCrossing` 등)라, walker 오프셋 편향은 곧 가장 중요한 GT 품질 저하로 이어진다.
 
 ### 6.3 결론 — 학습 전 필수 절차
 
 1. 학습 데이터셋은 **base(full) Bench2Drive**로 확장한다. 특히 보행자가 풍부한 시나리오(`DynamicObjectCrossing`, `VehicleTurningRoute` 등)를 충분히 포함한다.
-2. **학습 직전에 오프셋을 재보정한다.** base 클립으로 `b2d_occ.py` audit을 다시 돌려 `offsets.json`을 갱신하고, `_class:walker`(및 개별 보행자 차종) 오프셋이 **충분한 `n`과 좁은 IQR**을 갖는지 확인한다.
+2. **학습 직전에 오프셋을 재보정한다.** base 클립으로 `GT/b2d_occ.py`의 audit을 다시 돌려 `offsets.json`을 갱신하고, `_class:walker`(및 개별 보행자 차종) 오프셋이 **충분한 `n`과 좁은 IQR**을 갖는지 확인한다.
 3. 재보정된 `offsets.json`으로 `gen_occlusion_masks.py`를 실행해 학습 데이터셋을 생성한다.
 4. 생성 후 검증: 오버레이(`--overlay-every`)로 정렬·가림 판정을 눈으로 확인하고, 보행자 프레임의 `occl_ratio`/활성 픽셀 비율 분포가 정상 범위인지 점검한다.
 
@@ -204,7 +204,7 @@ mini는 규모가 작아 **보행자(walker) 표본이 극히 적다.** 그 결�
 | --- | --- |
 | `scripts/gen_occlusion_masks.py` | Bench2Drive 클립 → `.npz` 데이터셋 배치 생성(분할·샘플링 정책) |
 | `src/blindspot/occlusion_gt_walker.py` | 마스크 정의의 실체(`generate_frame`, `frame_records`, `risk_weight`, `build_mask`) |
-| `prototype/b2d_occ.py` | 표면 오프셋 보정(audit) 및 가림도 규약의 원형 |
+| `GT/b2d_occ.py` | 표면 오프셋 보정(audit) 및 가림도 규약의 원형 |
 | `configs/occlusion_mask.yaml` | 모든 파라미터(코드 `DEFAULTS`와 deep-merge) |
 | `offsets.json` | 차종/클래스별 표면 오프셋 |
 | `docs/data_format.md` | `.npz` 키·shape·정렬 등 데이터 포맷 규약 |
