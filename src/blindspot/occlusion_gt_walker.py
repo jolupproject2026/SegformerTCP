@@ -4,7 +4,11 @@
 frame_records 의 가림도(occl_ratio) 판정을 **클래스별 예외 규칙**으로 바꾼다.
 마스크 정의(가려진 actor 전부, 평가 위험도는 eval_risk 로 분리)는 기존과 같다.
 
+<<<<<<< HEAD
 install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회, 
+=======
+install() 로 occlusion_gt.frame_records 를 교체한다. 나머지(미래 조회,
+>>>>>>> origin/final
 위험도, 렌더링, 데이터 포맷)는 전부 기존을 따른다.
 
 ──────────────────────────────────────────────────────────────────────────
@@ -191,7 +195,11 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
         user = yaml.safe_load(f) or {}
     return _deep_merge(DEFAULTS, user)
 
+<<<<<<< HEAD
 # 클래스별 geometry 예외 
+=======
+# 클래스별 geometry 예외
+>>>>>>> origin/final
 
 CLASS_GEOM_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "walker": {
@@ -592,7 +600,11 @@ def unrestricted_conflict(ego_track: Sequence[Optional[Any]],
         lon_b = float(fut["lon_back_m"])
         if lon_front is None:
             lon_front = np.full(len(ego_track), float(fut["lon_front_m"]))
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
         tau: Optional[float] = None
         lat_entry = 0.0
         best_lat, best_lon, = 0.0, 0.0

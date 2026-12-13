@@ -8,14 +8,18 @@ from typing import Any
 import torch
 from torch import Tensor, nn
 
-from src.tcp_agent.weight_utils import replace_first_conv_with_4ch
+from src.tcp_agent.weight_utils import (
+    AUTO_FIRST_CONV,
+    find_first_conv2d_module,
+    replace_first_conv_with_4ch,
+)
 
 
 @dataclass
 class FourChannelTCPConfig:
     """Configuration for connecting this scaffold to the original TCP code."""
 
-    first_conv_attr_path: str
+    first_conv_attr_path: str | None = AUTO_FIRST_CONV
     checkpoint_path: str | None = None
 
 
@@ -32,9 +36,15 @@ def set_nested_attr(root: object, dotted_path: str, value: object) -> None:
     setattr(parent, parts[-1], value)
 
 
-def convert_tcp_first_conv_to_4ch(tcp_model: nn.Module, first_conv_attr_path: str) -> nn.Module:
+def convert_tcp_first_conv_to_4ch(
+    tcp_model: nn.Module,
+    first_conv_attr_path: str | None = AUTO_FIRST_CONV,
+) -> nn.Module:
     """Replace the TCP image encoder first convolution with a 4-channel layer."""
-    first_conv = get_nested_attr(tcp_model, first_conv_attr_path)
+    if first_conv_attr_path in (None, AUTO_FIRST_CONV):
+        first_conv_attr_path, first_conv = find_first_conv2d_module(tcp_model)
+    else:
+        first_conv = get_nested_attr(tcp_model, first_conv_attr_path)
     new_conv = replace_first_conv_with_4ch(first_conv)
     set_nested_attr(tcp_model, first_conv_attr_path, new_conv)
     return tcp_model

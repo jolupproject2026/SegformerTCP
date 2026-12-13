@@ -4,7 +4,11 @@
 역할
 ----
 Bench2Drive 원본 클립 디렉터리를 훑어 프레임마다
+<<<<<<< HEAD
 `src.blindspot.occlusion_gt.generate_frame()` 을 호출하고, 그 결과를
+=======
+`src.blindspot.occlusion_gt_walker.generate_frame()` 을 호출하고, 그 결과를
+>>>>>>> origin/final
 `docs/data_format.md` 2절 규약을 만족하는 학습 샘플 `.npz` 로 저장한다.
 
     occlusion_mask_dataset/
@@ -35,18 +39,30 @@ scenario_id(str) / timestamp(float32) 이며, 모두 allow_pickle=False 로 읽�
 ----
     # 무엇이 만들어질지 먼저 확인
     python scripts/gen_occlusion_masks.py --data-root /data/raw --dry-run
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
     # 파라미터 튜닝 전 소규모 확인 (클립 2개 x 프레임 30개)
     python scripts/gen_occlusion_masks.py --data-root /data/raw \
         --limit-clips 2 --neg-ratio 1.0 --dump-records
 
     # 실제 생성
     python scripts/gen_occlusion_masks.py \
+<<<<<<< HEAD
         --data-root /home/pcconn/jolup/segformerTCP/data/raw \
         --out-root  /home/pcconn/jolup/segformerTCP/data/occlusion_mask_dataset \
         --config    configs/occlusion_mask.yaml \
         --workers 8 --overlay-every 200
      
+=======
+        --data-root data/clips \
+        --out-root  data/occlusion_mask_dataset \
+        --config    configs/occlusion_mask.yaml \
+        --workers 8 --overlay-every 200
+
+>>>>>>> origin/final
     ‼️ 재실행 시 --overwrite 플래그 추가
 """
 from __future__ import annotations
@@ -70,7 +86,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+<<<<<<< HEAD
 from src.blindspot.occlusion_gt import (  # noqa: E402
+=======
+from src.blindspot.occlusion_gt_walker import (  # noqa: E402
+>>>>>>> origin/final
     ClipReader,
     generate_frame,
     load_config,

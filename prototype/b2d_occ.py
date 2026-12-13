@@ -278,7 +278,11 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         cname = os.path.basename(clip.rstrip('/'))
         for i, an, K, W2C, D in frames(clip, step):
             C2W = np.linalg.inv(W2C); H, W = D.shape
+<<<<<<< HEAD
             
+=======
+
+>>>>>>> origin/final
             # mini dataset에서 보행자 offset 불안정. base dataset 활용함으로서 보완
             for b, r, hit, half in iter_boxes(an, K, W2C, C2W, W, H, classes={'vehicle','walker'}):
                 cls = b.get('class', '?'); ru = rule_for(cls)
@@ -286,11 +290,19 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
                     note(cls, 'no_rays'); continue
                 if ru['skip_truncated'] and r[4]:
                     note(cls, 'truncated'); continue      # 몸통 창 중심이 어긋난다
+<<<<<<< HEAD
                 
                 uu, vv, t = hit
                 tlo, thi = ru['t_range']
                 if not (tlo < t.min() < thi):
                     note(cls, 'range'); continue 
+=======
+
+                uu, vv, t = hit
+                tlo, thi = ru['t_range']
+                if not (tlo < t.min() < thi):
+                    note(cls, 'range'); continue
+>>>>>>> origin/final
 
                 # box 중심 기준 시야각 계산 ((azimuth-거리 교란 진단용)
                 # center, axes, half = box_frame(b)
@@ -372,7 +384,11 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         # 인스턴스 '안' 의 퍼짐. 이게 크면 표본을 늘려도 IQR 은 안 좁아진다
         # (측정 잡음 · 자세 변화). 인스턴스 '사이' 의 IQR 과 구분해서 봐야 한다.
         d['spread'] = float(np.subtract(*np.percentile(a, [75, 25]))) if a.size >= 4 else float('nan')
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
     with open('audit_instances.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['clip', 'box_id', 'class', 'type_id', 't_med', 'res_med', 'n_obs', 'spread'])
@@ -380,12 +396,20 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
             w.writerow([d['clip'], d['box_id'], d['cls'], d['type_id'],
                         round(d['t_med'], 2), round(d['res_med'], 4), d['n_obs'],
                         '' if np.isnan(d['spread']) else round(d['spread'], 4)])
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
     vals = list(inst.values())
     t  = np.array([d['t_med'] for d in vals]); e = np.array([d['res_med'] for d in vals])
     ty = np.array([d['type_id'] for d in vals]); cl = np.array([d['cls'] for d in vals])
     spread = np.array([d['spread'] for d in vals])
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
     print(f'관측 행 {len(rows)}개 -> 인스턴스 {len(vals)}개 (가림 오염 박스 제외)')
     for c in sorted(set(cl)):
         m = cl == c
@@ -393,7 +417,11 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         print(f'  {c:<8} 인스턴스 {int(m.sum()):>5}  관측행 {int(sum(d["n_obs"] for d in vals if d["cls"] == c)):>6}'
            + (f'  인스턴스내 퍼짐(중앙값) {np.median(sp):.3f}' if sp.size else ''))
     print('탈락 사유:', {k: v for k, v in sorted(drop.items(), key=lambda x: -x[1])})
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
         # ★ 거리 진단은 반드시 클래스별로 본다.
         # walker 는 3~30 m 에만 존재하고 offset 이 vehicle 보다 0.2 가량 작다. 두 클래스를
         # 섞어서 구간 중앙값을 내면 근거리는 walker 가 끌어내리고 원거리는 vehicle 만 남아,
@@ -420,7 +448,11 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
             print(f'    Theil-Sen: res = {a:+.5f}*t {b0:+.3f}  -> {verdict}')
         else:
             print(f'    Theil-Sen: 인스턴스 {tc.size}개 — 판정 보류')
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> origin/final
     '''
     # 중앙값 크로스탭
     pivot_med = df.pivot_table(index='type_id', columns='bucket', values='res', aggfunc='median')
@@ -505,7 +537,11 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         if tgt is not None:
             flag = f'  목표 IQR<={tgt}  -> ' + ('달성' if st['iqr'] <= tgt else '미달')
         print(f'  {c:<12} inst={st["n"]:>5}  off={st["med"]:+.3f}  IQR={st["iqr"]:.3f}{flag}')
+<<<<<<< HEAD
         
+=======
+
+>>>>>>> origin/final
             # ------------------------------- 목표 판정 -------------------------------
     wk = stats.get('_class:walker')
     tgt = rule_for('walker')['max_iqr']
@@ -531,6 +567,7 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
             print('        -> 깨끗한 보행자가 많은 클립을 더 넣으면 좁아질 여지가 있다.')
             print('           b2d_walker_scan.py 로 후보 클립을 먼저 고를 것.')
     print('=' * 72)
+<<<<<<< HEAD
         
     json.dump(off, open(out_json, 'w'), indent=1)
     json.dump(stats, open(stats_json, 'w'), indent=1, ensure_ascii=False)
@@ -538,6 +575,15 @@ def audit(clips, step, out_json='offsets.json', stats_json='offsets_stats.json',
         
         # ------------------------------------------------------------------ gt ----
         
+=======
+
+    json.dump(off, open(out_json, 'w'), indent=1)
+    json.dump(stats, open(stats_json, 'w'), indent=1, ensure_ascii=False)
+    print(f'\n저장: {out_json} / {stats_json} / {csv_path} / audit_instances.csv')
+
+        # ------------------------------------------------------------------ gt ----
+
+>>>>>>> origin/final
 def pick_offset(off, b):
     """원본과 동일한 폴백 순서: type_id -> _class:{class} -> _default -> 0.0"""
     v = off.get(b.get('type_id', ''))
@@ -549,7 +595,11 @@ def pick_offset(off, b):
             off[f'_class:{c}'] = float(np.median(e[m]))
             q1, q3 = np.percentile(e[m], [25, 75])
             print(f'  {c:<12} n={m.sum():>5}  off={off[f"_class:{c}"]:+.3f}  IQR={q3-q1:.3f}')
+<<<<<<< HEAD
             
+=======
+
+>>>>>>> origin/final
     json.dump(off, open('offsets.json', 'w'), indent=1)
     '''
 def gen_gt(clip, out, step, off):
@@ -573,12 +623,20 @@ def gen_gt(clip, out, step, off):
             # 판정 레이: walker 는 몸통 창만 쓴다 (배경/노면 레이가 분모를 오염시킴)
             m_t = torso_mask(uu, vv, r, gr['torso'])
             gu, gv, gt_ = uu[m_t], vv[m_t], t[m_t]
+<<<<<<< HEAD
             
+=======
+
+>>>>>>> origin/final
             surf_hi = float(gr['surf_hi'])
             if gr['surf_hi_from_box']:
                 surf_hi = min(surf_hi, 2.0 * float(min(half[0], half[1])) + 0.25)
             tol_o = float(gr['tol_o'])
+<<<<<<< HEAD
             
+=======
+
+>>>>>>> origin/final
             res = D[gv, gu] - gt_ - off_v
             n_occ = int((res < -tol_o).sum())
             n_on  = int(((res >= -tol_o) & (res <= surf_hi)).sum())
@@ -651,7 +709,11 @@ def selftest():
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--clip', nargs='*', default=[])
+<<<<<<< HEAD
     ap.add_argument('--clip-root', default='/home/pcconn/jolup/segformerTCP/data/raw/bench2drive/base/clips',
+=======
+    ap.add_argument('--clip-root', default='data/clips',
+>>>>>>> origin/final
                     help='--clip 미지정 시 클립을 찾을 기본 디렉터리')
     ap.add_argument('--num-clips', type=int, default=150,
                     help='audit에서 무작위로 조회할 클립 수')
@@ -674,4 +736,8 @@ if __name__ == '__main__':
         off = json.load(open(args.offsets)) if os.path.exists(args.offsets) else {}
         if not off: print('경고: offsets.json 없음 → 오프셋 0 (audit 먼저 권장)')
         for c in args.clip:
+<<<<<<< HEAD
             gen_gt(c, os.path.join(args.out, os.path.basename(c.rstrip('/'))), max(1, args.step), off)
+=======
+            gen_gt(c, os.path.join(args.out, os.path.basename(c.rstrip('/'))), max(1, args.step), off)
+>>>>>>> origin/final
