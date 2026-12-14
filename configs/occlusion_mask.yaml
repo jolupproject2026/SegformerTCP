@@ -1,0 +1,86 @@
+# configs/occlusion_mask.yaml
+# occlusion GT 마스크의 모든 파라미터. 코드 수정 없이 이 파일만 바꿔 튜닝한다.
+# (src/blindspot/occlusion_gt_walker.py 의 DEFAULTS 와 deep-merge 된다)
+
+io:
+  anno_dir: anno                     # {clip}/anno/*.json(.gz)
+  rgb_dir: camera/rgb_front
+  depth_dir: camera/depth_front
+  sensor_key: CAM_FRONT              # anno['sensors'][sensor_key] 에 intrinsic / world2cam
+  offsets_json: offsets.json   # 차종별 표면 오프셋 (audit 산출물)
+  classes: [vehicle, walker]         # GT 대상 actor class (ego 는 자동 제외)
+
+geometry:
+  depth_scale: 1.0                   # audit 결과 SCALE=1.0 확정. 8bit 단일채널 depth 에만 적용
+  near: 0.1                          # near-plane (m)
+  tol_occ: 0.35                      # res < -tol_occ  → 그 레이는 '가려짐'
+  surf_hi: 1.2                       # res >  surf_hi  → 유리 통과/배경 → 분모에서 제외
+  ray_budget: 6000                   # 박스당 최대 레이 수 (stride 자동 결정)
+  min_rays: 20                       # 이보다 적으면 occl_ratio 계산 불가 → 스킵
+  min_den_rays: 15                   # (n_occ + n_on) 최소값. 미달 시 occl_ratio = None
+  min_bbox_area_px: 64               # 화면상 ROI 면적 하한 (px). 너무 작은 원거리 객체 제거 (현재 비활성 처리)
+  max_depth_m: 60.0                  # 이보다 먼 actor 는 무시
+  min_depth_m: 0.5
+
+# ---------------------------------------------------------------------------
+# GT 마스크 정의: 지금 (일부라도) 가려진 모든 vehicle/walker 를 칠한다.
+# 정지/주차 여부, ego 경로 진입 여부와 무관.
+# ---------------------------------------------------------------------------
+mask:
+  occ_min: 0.05                      # occl_ratio >= occ_min 이면 '가려짐'. depth/offset 노이즈 바닥값
+  value: binary                      # binary(=1.0, 가려진 물체 모두 동일하게 주의) | occl_ratio
+  class_weight:
+    vehicle: 1.0
+    walker: 1.0
+
+# ---------------------------------------------------------------------------
+# 이하 future / risk 는 평가용 (TCP 를 CARLA 에서 주행시킬 때의 평가 기준).
+# record 의 eval_risk / eval_note 에만 기록되고 GT 마스크에는 쓰이지 않는다.
+# ---------------------------------------------------------------------------
+future:
+  fps: 10                            # Bench2Drive anno 샘플링 레이트 (Hz)
+  horizon_s: 2.0                     # H : 미래 조회 구간 (초)
+  # --- 횡방향 ---------------------------------------------------------------
+  # 근거: corridor 는 '도로'가 아니라 'ego 진행 경로'다. 따라서 차로 폭이 아니라
+  #       ego 반폭에서 출발한다.  d_lat = ego_half_width + 여유
+  #       여유 0.7 m 가 흡수하는 것: actor 위치·등속외삽 오차, ego 미세 조향,
+  #       충돌 직전이 아니라 조금 일찍 잡기 위한 선행 마진.
+  # ego 반폭은 코드가 프레임마다 anno 의 ego extent[1] 에서 읽는다 (ego_half_width()).
+  ego_half_width_m: 1.1              # 폴백 전용: anno 에 ego extent 가 없을 때만 사용
+  ego_half_length_m: 2.4             # ego 중심~앞범퍼. anno 의 ego extent[0] 이 있으면 그쪽 우선
+  lat_margin_m: 0.7                  # 게이트 반폭 d_lat = ego 반폭(anno) + 이 여유. |lat| 이 넘으면 위험 아님
+
+  # --- 종방향 ---------------------------------------------------------------
+  # dynamic: lon_front = 반길이 + v·t_react + v²/(2·mu·g) + 여유   (프레임당 1회 계산)
+  #          v 는 ego_track 유한차분. 정지 시 자동으로 좁아지고 고속에서 넓어진다.
+  # fixed  : lon_front_m 상수 사용 (구버전 동작, A/B 비교용)
+  lon_front_mode: dynamic            # dynamic | fixed
+  lon_front_m: 8.0                   # fixed 모드에서만 사용
+  brake_mu: 0.8                      # 노면 마찰계수. 건조 아스팔트 0.7~0.9 / 젖은 노면 0.4~0.5
+  reaction_time_s: 0.2               # 인지~제동 지연. 사람 기준 아님(에이전트 파이프라인 지연)
+  lon_front_margin_m: 1.0
+  lon_front_min_m: 3.0               # 정지 상태에서도 이만큼은 본다
+  lon_front_max_m: 25.0              # 고속에서 무한정 넓어지지 않게
+  lon_back_m: 2.0                    # 후방은 속도와 무관 (차체 기하 문제)
+  use_actor_extent: true             # actor 반경을 게이트 폭에 가산
+  min_actor_speed_mps: 0.3           # 정지 물체(주차 차량) 제외. 0 이면 필터 해제
+  extrapolate_missing: true          # 미래 프레임에서 id 소실 시 등속 외삽
+
+risk:                                # ※ 평가용 (TCP CARLA 평가 기준). 마스크에는 영향 없음
+  tau_vis: 0.30                      # occl_ratio 가 이 값 미만 → 이미 보이는 물체 → 제외
+  occ_gamma: 1.0                     # w_occ 지수. >1 이면 강한 가림만 강조
+  time_mode: linear                  # linear | exp
+  time_tau_s: 1.0                    # exp 모드 감쇠 상수
+  # (w_lat_min 은 제거됨. lat 을 '첫 진입' 이 아니라 '조우 구간 최소 |lat|' 으로
+  #  평가하도록 고치면서 필요 없어졌다. 자세한 내용은 occlusion_gt_walker.py 규약 2 참조)
+  w_min: 0.05                        # 이보다 작은 위험도는 0 으로 버림
+  class_weight:
+    vehicle: 1.0
+    walker: 1.0
+
+render:
+  paint: all                         # all | occluded  (칠할 픽셀 집합)
+  dilate_px: 3
+  blur_sigma_px: 2.0
+  keep_peak: true                    # blur 후 stamp 최대값을 w 로 재정규화
+  dtype: float32
